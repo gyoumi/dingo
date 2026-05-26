@@ -1,9 +1,11 @@
 package typechecker
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"sync"
 	"testing"
 )
 
@@ -43,6 +45,55 @@ func main() {
 	// Verify we have some types recorded
 	if len(checker.Info().Types) == 0 {
 		t.Error("expected some types to be recorded")
+	}
+}
+
+func TestCheckerConcurrentImporters(t *testing.T) {
+	const src = `package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+func main() {
+	fmt.Println(strings.TrimSpace(" value "))
+}
+`
+
+	const goroutines = 16
+	var wg sync.WaitGroup
+	errs := make(chan error, goroutines)
+
+	for i := 0; i < goroutines; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, "test.go", src, 0)
+			if err != nil {
+				errs <- err
+				return
+			}
+			checker, err := New(fset, file, "main")
+			if err != nil {
+				errs <- err
+				return
+			}
+			if checker.Info() == nil {
+				errs <- fmt.Errorf("missing type info")
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent type check failed: %v", err)
+		}
 	}
 }
 

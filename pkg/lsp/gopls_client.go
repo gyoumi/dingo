@@ -31,6 +31,7 @@ type GoplsClient struct {
 	shuttingDown       bool               // CRITICAL FIX C2: Track shutdown state
 	closeMu            sync.Mutex         // CRITICAL FIX C2: Protect shutdown flag
 	diagnosticsHandler DiagnosticsHandler // Callback for diagnostics
+	processDone        chan error
 
 	// Version tracking for gopls sync - prevents version conflicts
 	versionMu   sync.Mutex
@@ -71,6 +72,7 @@ func (c *GoplsClient) start() error {
 
 	// Start gopls subprocess with -mode=stdio
 	c.cmd = exec.Command(c.goplsPath, "-mode=stdio")
+	c.processDone = make(chan error, 1)
 
 	stdin, err := c.cmd.StdinPipe()
 	if err != nil {
@@ -166,10 +168,14 @@ func (c *GoplsClient) start() error {
 	c.conn.Go(ctx, handler)
 
 	c.logger.Infof("gopls started (PID: %d)", c.cmd.Process.Pid)
+	cmd := c.cmd
+	done := c.processDone
 
 	// CRITICAL FIX C2: Monitor process exit for crash recovery
 	go func() {
-		err := c.cmd.Wait()
+		err := cmd.Wait()
+		done <- err
+		close(done)
 
 		c.closeMu.Lock()
 		shutdown := c.shuttingDown
@@ -515,6 +521,8 @@ func (c *GoplsClient) Shutdown(ctx context.Context) error {
 	if c.conn == nil {
 		return nil
 	}
+	done := c.processDone
+	cmd := c.cmd
 
 	// Send shutdown request
 	if _, err := c.conn.Call(ctx, "shutdown", nil, nil); err != nil {
@@ -531,13 +539,31 @@ func (c *GoplsClient) Shutdown(ctx context.Context) error {
 		c.logger.Debugf("gopls connection close error: %v", err)
 	}
 
-	// Wait for process to exit
-	if c.cmd != nil && c.cmd.Process != nil {
-		if err := c.cmd.Wait(); err != nil {
-			c.logger.Debugf("gopls process wait error: %v", err)
+	if cmd != nil && cmd.Process != nil && done != nil {
+		select {
+		case err := <-done:
+			if err != nil {
+				c.logger.Debugf("gopls process wait error: %v", err)
+			}
+			c.logger.Infof("gopls stopped (PID: %d)", cmd.Process.Pid)
+		case <-ctx.Done():
+			c.logger.Warnf("gopls did not exit before shutdown timeout; killing PID %d", cmd.Process.Pid)
+			if err := cmd.Process.Kill(); err != nil {
+				c.logger.Debugf("gopls kill error: %v", err)
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					c.logger.Debugf("gopls process wait after kill: %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				c.logger.Debugf("timed out waiting for killed gopls process")
+			}
 		}
-		c.logger.Infof("gopls stopped (PID: %d)", c.cmd.Process.Pid)
 	}
+	c.conn = nil
+	c.cmd = nil
+	c.processDone = nil
 
 	return nil
 }
@@ -545,14 +571,15 @@ func (c *GoplsClient) Shutdown(ctx context.Context) error {
 // handleCrash attempts to restart gopls after a crash
 func (c *GoplsClient) handleCrash() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 
 	if c.restarts >= c.maxRestarts {
+		c.mu.Unlock()
 		return fmt.Errorf("gopls crashed %d times, giving up", c.restarts)
 	}
 
 	c.logger.Warnf("gopls crashed, restarting (attempt %d/%d)", c.restarts+1, c.maxRestarts)
 	c.restarts++
+	c.mu.Unlock()
 
 	return c.start()
 }

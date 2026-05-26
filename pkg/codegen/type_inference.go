@@ -1,7 +1,6 @@
 package codegen
 
 import (
-	"bytes"
 	"go/ast"
 	"go/parser"
 	"go/scanner"
@@ -495,19 +494,13 @@ func InferExprReturnsResultWithResolver(src []byte, exprBytes []byte, exprPos in
 //
 // Key insight: Interface declarations are typically at the TOP of the file, before function
 // bodies that may contain Dingo-specific syntax (match, ?). We extract just the part before
-// the first "func " to get parseable Go code containing the interface definitions.
+// the first top-level func to get parseable Go code containing the interface definitions.
 func parseLocalInterfaceMethods(src []byte) map[string]string {
 	result := make(map[string]string)
 
-	// Find the first "\nfunc " to extract only package + imports + type declarations
-	// This avoids parsing function bodies which may contain Dingo-specific syntax
-	funcIdx := bytes.Index(src, []byte("\nfunc "))
-	var partial []byte
-	if funcIdx == -1 {
-		partial = src // No functions, parse the whole thing
-	} else {
-		partial = src[:funcIdx]
-	}
+	// Function bodies may contain Dingo-specific syntax, so find the first
+	// top-level func via scanner positions rather than byte-pattern scanning.
+	partial := sourceBeforeFirstTopLevelFunc(src)
 
 	// Parse the partial source
 	fset := token.NewFileSet()
@@ -558,6 +551,28 @@ func parseLocalInterfaceMethods(src []byte) map[string]string {
 	}
 
 	return result
+}
+
+func sourceBeforeFirstTopLevelFunc(src []byte) []byte {
+	fset := token.NewFileSet()
+	file := fset.AddFile("", fset.Base(), len(src))
+
+	var s scanner.Scanner
+	s.Init(file, src, nil, 0)
+
+	for {
+		pos, tok, _ := s.Scan()
+		if tok == token.EOF {
+			return src
+		}
+		if tok != token.FUNC {
+			continue
+		}
+		if fset.Position(pos).Column != 1 {
+			continue
+		}
+		return src[:file.Offset(pos)]
+	}
 }
 
 // isKnownTupleMethod checks if a method name is a known stdlib method that returns (T, error).
