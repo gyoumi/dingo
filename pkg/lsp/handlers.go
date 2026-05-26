@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go/scanner"
 	"go/token"
 	"os"
 	"strings"
@@ -459,6 +460,8 @@ func (s *Server) handleCompletionWithTranslation(
 	if err := json.Unmarshal(req.Params(), &params); err != nil {
 		return reply(ctx, nil, err)
 	}
+	originalURI := params.TextDocument.URI
+	originalPos := params.Position
 
 	// If not a .dingo file, forward directly
 	if !isDingoFile(params.TextDocument.URI) {
@@ -466,12 +469,27 @@ func (s *Server) handleCompletionWithTranslation(
 		return reply(ctx, result, err)
 	}
 
+	if result, ok := s.nativePackageSelectorCompletion(ctx, params.TextDocument.URI, params.Position); ok {
+		return reply(ctx, result, nil)
+	}
+	if result, ok := s.nativeLocalSelectorCompletion(params.TextDocument.URI, params.Position); ok {
+		return reply(ctx, result, nil)
+	}
+
+	s.ensureSourceMapForQuery(params.TextDocument.URI)
+
 	// Translate Dingo position → Go position
 	goURI, goPos, err := s.translator.TranslatePosition(params.TextDocument.URI, params.Position, DingoToGo)
 	if err != nil {
 		s.config.Logger.Warnf("Position translation failed: %v", err)
-		// Graceful degradation: try with original position
+		params.TextDocument.URI = goURI
+		params.Position = goPos
 		result, err := s.gopls.Completion(ctx, params)
+		if err == nil && (result == nil || len(result.Items) == 0) {
+			if nativeResult, ok := s.nativeLocalSelectorCompletion(originalURI, originalPos); ok {
+				return reply(ctx, nativeResult, nil)
+			}
+		}
 		return reply(ctx, result, err)
 	}
 
@@ -483,6 +501,11 @@ func (s *Server) handleCompletionWithTranslation(
 	result, err := s.gopls.Completion(ctx, params)
 	if err != nil {
 		return reply(ctx, nil, err)
+	}
+	if result == nil || len(result.Items) == 0 {
+		if nativeResult, ok := s.nativeLocalSelectorCompletion(originalURI, originalPos); ok {
+			return reply(ctx, nativeResult, nil)
+		}
 	}
 
 	// Translate response: Go positions → Dingo positions
@@ -520,6 +543,8 @@ func (s *Server) handleDefinitionWithTranslation(
 
 	s.config.Logger.Debugf("[Definition] Request for URI=%s, Line=%d, Char=%d",
 		params.TextDocument.URI.Filename(), params.Position.Line, params.Position.Character)
+	originalURI := params.TextDocument.URI
+	originalPos := params.Position
 
 	// If not a .dingo file, forward directly
 	if !isDingoFile(params.TextDocument.URI) {
@@ -527,11 +552,20 @@ func (s *Server) handleDefinitionWithTranslation(
 		return reply(ctx, result, err)
 	}
 
+	s.ensureSourceMapForQuery(params.TextDocument.URI)
+
 	// Translate Dingo position → Go position
 	goURI, goPos, err := s.translator.TranslatePosition(params.TextDocument.URI, params.Position, DingoToGo)
 	if err != nil {
 		s.config.Logger.Warnf("Position translation failed: %v", err)
+		params.TextDocument.URI = goURI
+		params.Position = goPos
 		result, err := s.gopls.Definition(ctx, params)
+		if err == nil && len(result) == 0 {
+			if nativeResult, ok := s.nativeDingoFunctionDefinition(originalURI, originalPos); ok {
+				return reply(ctx, nativeResult, nil)
+			}
+		}
 		return reply(ctx, result, err)
 	}
 
@@ -548,6 +582,11 @@ func (s *Server) handleDefinitionWithTranslation(
 		s.config.Logger.Warnf("[Definition] gopls error: %v", err)
 		return reply(ctx, nil, err)
 	}
+	if len(result) == 0 {
+		if nativeResult, ok := s.nativeDingoFunctionDefinition(originalURI, originalPos); ok {
+			return reply(ctx, nativeResult, nil)
+		}
+	}
 
 	s.config.Logger.Debugf("[Definition] gopls returned %d locations", len(result))
 	for i, loc := range result {
@@ -562,6 +601,11 @@ func (s *Server) handleDefinitionWithTranslation(
 		// IMPORTANT FIX I5: Return error instead of silently degrading
 		s.config.Logger.Warnf("Definition response translation failed: %v", err)
 		return reply(ctx, nil, fmt.Errorf("position translation failed: %w (try re-transpiling file)", err))
+	}
+	if len(translatedResult) == 0 {
+		if nativeResult, ok := s.nativeDingoFunctionDefinition(originalURI, originalPos); ok {
+			return reply(ctx, nativeResult, nil)
+		}
 	}
 
 	s.config.Logger.Debugf("[Definition] Returning %d translated locations", len(translatedResult))
@@ -582,6 +626,8 @@ func (s *Server) handleTypeDefinitionWithTranslation(
 
 	s.config.Logger.Debugf("[TypeDefinition] Request for URI=%s, Line=%d, Char=%d",
 		params.TextDocument.URI.Filename(), params.Position.Line, params.Position.Character)
+	originalURI := params.TextDocument.URI
+	originalPos := params.Position
 
 	// If not a .dingo file, forward directly
 	if !isDingoFile(params.TextDocument.URI) {
@@ -589,10 +635,17 @@ func (s *Server) handleTypeDefinitionWithTranslation(
 		return reply(ctx, result, err)
 	}
 
+	s.ensureSourceMapForQuery(params.TextDocument.URI)
+
 	// Translate Dingo position → Go position
 	goURI, goPos, err := s.translator.TranslatePosition(params.TextDocument.URI, params.Position, DingoToGo)
 	if err != nil {
 		s.config.Logger.Warnf("Position translation failed: %v", err)
+		if nativeResult, ok := s.nativeTypeDefinition(originalURI, originalPos); ok {
+			return reply(ctx, nativeResult, nil)
+		}
+		params.TextDocument.URI = goURI
+		params.Position = goPos
 		result, err := s.gopls.TypeDefinition(ctx, params)
 		return reply(ctx, result, err)
 	}
@@ -612,6 +665,11 @@ func (s *Server) handleTypeDefinitionWithTranslation(
 	}
 
 	s.config.Logger.Debugf("[TypeDefinition] gopls returned %d locations", len(result))
+	if len(result) == 0 {
+		if nativeResult, ok := s.nativeTypeDefinition(originalURI, originalPos); ok {
+			return reply(ctx, nativeResult, nil)
+		}
+	}
 	for i, loc := range result {
 		s.config.Logger.Debugf("[TypeDefinition]   [%d] URI=%s, Range=L%d:C%d-L%d:C%d",
 			i, loc.URI.Filename(), loc.Range.Start.Line, loc.Range.Start.Character,
@@ -623,6 +681,11 @@ func (s *Server) handleTypeDefinitionWithTranslation(
 	if err != nil {
 		s.config.Logger.Warnf("TypeDefinition response translation failed: %v", err)
 		return reply(ctx, nil, fmt.Errorf("position translation failed: %w (try re-transpiling file)", err))
+	}
+	if len(translatedResult) == 0 {
+		if nativeResult, ok := s.nativeTypeDefinition(originalURI, originalPos); ok {
+			return reply(ctx, nativeResult, nil)
+		}
 	}
 
 	s.config.Logger.Debugf("[TypeDefinition] Returning %d translated locations", len(translatedResult))
@@ -705,10 +768,11 @@ func (s *Server) handlePublishDiagnostics(
 	var translatedDiagnostics []protocol.Diagnostic
 	if strings.HasSuffix(goPath, ".dingo") {
 		// gopls is reporting directly to .dingo file (via //line directive)
-		// No translation needed - pass through directly
-		s.config.Logger.Debugf("[Diagnostic Handler] Direct .dingo diagnostics (via //line directive) - no translation needed")
+		// Normalize positions because parser errors after //line rewrites can
+		// still land on the final brace instead of the edited delimiter.
+		s.config.Logger.Debugf("[Diagnostic Handler] Direct .dingo diagnostics (via //line directive) - normalizing ranges")
 		dingoPath = goPath
-		translatedDiagnostics = params.Diagnostics
+		translatedDiagnostics = s.normalizeDirectDingoDiagnostics(protocol.DocumentURI(uri.File(dingoPath)), params.Diagnostics)
 	} else if dingoPath == goPath {
 		// Not a .go file and not a .dingo file - skip (pure Go or other file)
 		s.config.Logger.Debugf("[Diagnostic Handler] SKIP: No .dingo file (pure Go file)")
@@ -728,6 +792,7 @@ func (s *Server) handlePublishDiagnostics(
 
 	// Publish diagnostics for the .dingo file using unified cache
 	dingoURI := uri.File(dingoPath)
+	translatedDiagnostics = s.normalizeDirectDingoDiagnostics(protocol.DocumentURI(dingoURI), translatedDiagnostics)
 
 	s.config.Logger.Debugf("[Diagnostic Handler] Publishing %d gopls diagnostics for %s", len(translatedDiagnostics), dingoPath)
 
@@ -747,16 +812,97 @@ func (s *Server) handlePublishDiagnostics(
 
 	// Use unified diagnostic cache to merge with lint diagnostics
 	s.updateAndPublishDiagnostics(dingoURI, "gopls", filteredDiagnostics)
+	s.storeErrorHovers(string(dingoURI), filteredDiagnostics, nil)
 
 	s.config.Logger.Debugf("[Diagnostic Handler] SUCCESS: Published diagnostics to IDE")
 	return nil
 }
 
+func (s *Server) normalizeDirectDingoDiagnostics(
+	dingoURI protocol.DocumentURI,
+	diagnostics []protocol.Diagnostic,
+) []protocol.Diagnostic {
+	if len(diagnostics) == 0 {
+		return diagnostics
+	}
+	source, err := s.getDocumentSource(string(dingoURI))
+	if err != nil || len(source) == 0 {
+		return diagnostics
+	}
+
+	lineCount := sourceLineCount(source)
+	normalized := make([]protocol.Diagnostic, len(diagnostics))
+	copy(normalized, diagnostics)
+	for i := range normalized {
+		diag := &normalized[i]
+		if int(diag.Range.Start.Line) < lineCount-2 {
+			continue
+		}
+		line, startChar, endChar, ok := likelyUndefinedIdentifierRange(source, diag.Message)
+		if ok {
+			diag.Range = protocol.Range{
+				Start: protocol.Position{Line: uint32(line - 1), Character: uint32(startChar)},
+				End:   protocol.Position{Line: uint32(line - 1), Character: uint32(endChar)},
+			}
+			continue
+		}
+
+		line, col, ok := likelyDelimiterErrorPosition(source, diag.Message)
+		if !ok {
+			continue
+		}
+		startChar, endChar = diagnosticRangeForSourcePosition(dingoURI.Filename(), source, line, col)
+		diag.Range = protocol.Range{
+			Start: protocol.Position{Line: uint32(line - 1), Character: uint32(startChar)},
+			End:   protocol.Position{Line: uint32(line - 1), Character: uint32(endChar)},
+		}
+	}
+	return normalized
+}
+
+func likelyUndefinedIdentifierRange(source []byte, message string) (line, startChar, endChar int, ok bool) {
+	const marker = "undefined: "
+	idx := strings.LastIndex(message, marker)
+	if idx < 0 {
+		return 0, 0, 0, false
+	}
+	nameStart := idx + len(marker)
+	rest := message[nameStart:]
+	nameEnd := 0
+	for nameEnd < len(rest) && isIdentifierPart(rune(rest[nameEnd])) {
+		nameEnd++
+	}
+	if nameEnd == 0 {
+		return 0, 0, 0, false
+	}
+	name := rest[:nameEnd]
+	return findIdentifierRangeInSource(source, name)
+}
+
+func findIdentifierRangeInSource(source []byte, name string) (line, startChar, endChar int, ok bool) {
+	fset := token.NewFileSet()
+	file := fset.AddFile("", fset.Base(), len(source))
+	file.SetLinesForContent(source)
+	var s scanner.Scanner
+	s.Init(file, source, nil, 0)
+	for {
+		pos, tok, lit := s.Scan()
+		if tok == token.EOF {
+			return 0, 0, 0, false
+		}
+		if tok == token.IDENT && lit == name {
+			position := fset.Position(pos)
+			startChar := position.Column - 1
+			return position.Line, startChar, startChar + len(name), true
+		}
+	}
+}
+
 // filterFalsePositiveDiagnostics removes known false positive diagnostics from gopls.
 // Currently filters:
-// - infertypeargs warnings for dgo.Ok, dgo.Err, dgo.Some, dgo.None (Go cannot infer
-//   second type parameter that doesn't appear in function arguments, but gopls
-//   incorrectly suggests removing the type arguments - see golang/go#66842)
+//   - infertypeargs warnings for dgo.Ok, dgo.Err, dgo.Some, dgo.None (Go cannot infer
+//     second type parameter that doesn't appear in function arguments, but gopls
+//     incorrectly suggests removing the type arguments - see golang/go#66842)
 func filterFalsePositiveDiagnostics(diagnostics []protocol.Diagnostic) []protocol.Diagnostic {
 	filtered := make([]protocol.Diagnostic, 0, len(diagnostics))
 	for _, diag := range diagnostics {
