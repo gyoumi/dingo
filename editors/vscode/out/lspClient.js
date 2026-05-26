@@ -38,8 +38,13 @@ exports.deactivateLSPClient = deactivateLSPClient;
 exports.getLSPClient = getLSPClient;
 const vscode = __importStar(require("vscode"));
 const path = __importStar(require("path"));
+const fs = __importStar(require("fs"));
+const os = __importStar(require("os"));
+const child_process_1 = require("child_process");
+const util_1 = require("util");
 const node_1 = require("vscode-languageclient/node");
 let client = null;
+const execFileAsync = (0, util_1.promisify)(child_process_1.execFile);
 async function activateLSPClient(context) {
     // Guard against double initialization (can happen with multiple activation events)
     if (client) {
@@ -48,16 +53,27 @@ async function activateLSPClient(context) {
     }
     const config = vscode.workspace.getConfiguration('dingo');
     // Check if LSP is enabled (could add opt-out setting later)
-    const lspPath = config.get('lsp.path', 'dingo-lsp');
+    const configuredLSPPath = config.get('lsp.path', 'dingo-lsp');
     const logLevel = config.get('lsp.logLevel', 'info');
     const transpileOnSave = config.get('transpileOnSave', true);
+    const initialWorkspaceTranspile = config.get('lsp.initialWorkspaceTranspile', true);
     const sqliteLogging = config.get('lsp.sqliteLogging', false);
     const sqliteLogPath = config.get('lsp.sqliteLogPath', '');
+    const offerToolInstallation = config.get('lsp.offerToolInstallation', true);
+    const lspPath = await resolveLSPCommand(context, configuredLSPPath, offerToolInstallation);
+    if (!lspPath) {
+        return;
+    }
+    if (!(await ensureGoplsAvailable(offerToolInstallation))) {
+        return;
+    }
     // Build environment variables
     const env = {
         ...process.env,
+        PATH: pathWithGoBin(process.env.PATH || ''),
         DINGO_LSP_LOG: logLevel,
         DINGO_AUTO_TRANSPILE: transpileOnSave.toString(),
+        DINGO_INITIAL_WORKSPACE_TRANSPILE: initialWorkspaceTranspile.toString(),
     };
     // Add SQLite logging path if enabled
     if (sqliteLogging) {
@@ -80,8 +96,8 @@ async function activateLSPClient(context) {
             { scheme: 'file', language: 'dingo' }
         ],
         synchronize: {
-            // Notify server of .dingo and .go.map file changes
-            fileEvents: vscode.workspace.createFileSystemWatcher('**/*.{dingo,go.map}')
+            // Notify server of Dingo source and binary source-map changes
+            fileEvents: vscode.workspace.createFileSystemWatcher('**/*.{dingo,dmap}')
         },
         outputChannelName: 'Dingo Language Server',
         // Show error notifications and restart on errors
@@ -212,5 +228,160 @@ async function deactivateLSPClient() {
 }
 function getLSPClient() {
     return client;
+}
+async function resolveLSPCommand(context, configuredPath, offerToolInstallation) {
+    const explicitPath = configuredPath !== 'dingo-lsp' || hasPathSeparator(configuredPath);
+    const configuredExecutable = await findExecutable(configuredPath);
+    if (configuredExecutable) {
+        return configuredExecutable;
+    }
+    if (explicitPath) {
+        vscode.window.showErrorMessage(`Configured dingo-lsp binary was not found or is not executable: ${configuredPath}`);
+        return null;
+    }
+    const bundled = await findBundledLSP(context);
+    if (bundled) {
+        return bundled;
+    }
+    const installed = offerToolInstallation
+        ? await offerGoToolInstall('dingo-lsp', 'github.com/MadAppGang/dingo/cmd/dingo-lsp@latest', 'https://dingolang.com/docs/installation')
+        : null;
+    if (installed) {
+        return installed;
+    }
+    vscode.window.showErrorMessage('dingo-lsp binary not found. Install Dingo, add dingo-lsp to PATH, or set dingo.lsp.path.', 'Install Dingo').then(selection => {
+        if (selection === 'Install Dingo') {
+            vscode.env.openExternal(vscode.Uri.parse('https://dingolang.com/docs/installation'));
+        }
+    });
+    return null;
+}
+async function ensureGoplsAvailable(offerToolInstallation) {
+    if (await findExecutable('gopls')) {
+        return true;
+    }
+    if (offerToolInstallation) {
+        const installed = await offerGoToolInstall('gopls', 'golang.org/x/tools/gopls@latest', 'https://go.dev/gopls/');
+        return !!installed;
+    }
+    vscode.window.showErrorMessage('gopls is required for Dingo LSP features but was not found in PATH.', 'Install gopls').then(selection => {
+        if (selection === 'Install gopls') {
+            vscode.env.openExternal(vscode.Uri.parse('https://go.dev/gopls/'));
+        }
+    });
+    return false;
+}
+async function findBundledLSP(context) {
+    const executableSuffix = process.platform === 'win32' ? '.exe' : '';
+    const platformArchName = `dingo-lsp-${process.platform}-${process.arch}${executableSuffix}`;
+    const candidates = [
+        path.join(context.extensionPath, 'bin', platformArchName),
+        path.join(context.extensionPath, 'bin', `dingo-lsp${executableSuffix}`)
+    ];
+    for (const candidate of candidates) {
+        if (await isExecutable(candidate)) {
+            return candidate;
+        }
+    }
+    return null;
+}
+async function offerGoToolInstall(toolName, packagePath, docsURL) {
+    const selection = await vscode.window.showErrorMessage(`${toolName} was not found. Install it with "go install ${packagePath}"?`, `Install ${toolName}`, 'Open docs');
+    if (selection === 'Open docs') {
+        vscode.env.openExternal(vscode.Uri.parse(docsURL));
+        return null;
+    }
+    if (selection !== `Install ${toolName}`) {
+        return null;
+    }
+    const goCommand = await findExecutable('go');
+    if (!goCommand) {
+        vscode.window.showErrorMessage(`Cannot install ${toolName}: Go was not found in PATH.`);
+        return null;
+    }
+    try {
+        await vscode.window.withProgress({
+            location: vscode.ProgressLocation.Notification,
+            title: `Installing ${toolName}`,
+            cancellable: false
+        }, async () => {
+            await execFileAsync(goCommand, ['install', packagePath], {
+                env: {
+                    ...process.env,
+                    PATH: pathWithGoBin(process.env.PATH || '')
+                }
+            });
+        });
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        vscode.window.showErrorMessage(`Failed to install ${toolName}: ${message}`);
+        return null;
+    }
+    const installed = await findExecutable(toolName);
+    if (!installed) {
+        vscode.window.showWarningMessage(`${toolName} was installed, but its directory is not on PATH.`);
+    }
+    return installed;
+}
+async function findExecutable(command) {
+    if (hasPathSeparator(command) || path.isAbsolute(command)) {
+        return await isExecutable(command) ? command : null;
+    }
+    const searchPaths = pathWithGoBin(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+    const extensions = executableExtensions();
+    for (const dir of searchPaths) {
+        for (const ext of extensions) {
+            const candidate = path.join(dir, command + ext);
+            if (await isExecutable(candidate)) {
+                return candidate;
+            }
+        }
+    }
+    return null;
+}
+async function isExecutable(filePath) {
+    try {
+        const mode = process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK;
+        await fs.promises.access(filePath, mode);
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+function pathWithGoBin(pathValue) {
+    const parts = pathValue.split(path.delimiter).filter(Boolean);
+    for (const goBin of goBinPaths()) {
+        if (!parts.includes(goBin)) {
+            parts.push(goBin);
+        }
+    }
+    return parts.join(path.delimiter);
+}
+function goBinPaths() {
+    const candidates = new Set();
+    if (process.env.GOBIN) {
+        candidates.add(process.env.GOBIN);
+    }
+    if (process.env.GOPATH) {
+        for (const goPath of process.env.GOPATH.split(path.delimiter)) {
+            if (goPath) {
+                candidates.add(path.join(goPath, 'bin'));
+            }
+        }
+    }
+    candidates.add(path.join(os.homedir(), 'go', 'bin'));
+    return Array.from(candidates);
+}
+function executableExtensions() {
+    if (process.platform !== 'win32') {
+        return [''];
+    }
+    const pathext = process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM';
+    return pathext.split(';').map(ext => ext.toLowerCase());
+}
+function hasPathSeparator(value) {
+    return value.includes('/') || value.includes('\\');
 }
 //# sourceMappingURL=lspClient.js.map

@@ -109,6 +109,16 @@
           "default": "info",
           "description": "LSP server log level"
         },
+        "dingo.lsp.initialWorkspaceTranspile": {
+          "type": "boolean",
+          "default": true,
+          "description": "Transpile all .dingo files in the workspace after LSP initialization. Disable for very large workspaces or tests."
+        },
+        "dingo.lsp.offerToolInstallation": {
+          "type": "boolean",
+          "default": true,
+          "description": "Offer to install missing dingo-lsp and gopls tools with go install before starting the language server."
+        },
         "dingo.lsp.sqliteLogging": {
           "type": "boolean",
           "default": false,
