@@ -13,7 +13,7 @@ Syntax highlighting and language support for [Dingo](https://dingolang.com) - a 
 - **Hover information** - type information on hover
 - **Inline diagnostics** - real-time error reporting
 - **Auto-transpile on save** (configurable)
-- Requires: `dingo-lsp` binary and `gopls` installed
+- Preflight checks for `dingo-lsp` and `gopls`, with install prompts when tools are missing
 
 ### Syntax Highlighting
 - **Dingo language features**:
@@ -74,8 +74,9 @@ For full LSP support (autocomplete, go-to-definition, etc.):
    go install golang.org/x/tools/gopls@latest
    ```
 
-3. **dingo-lsp** (LSP server - included with Dingo)
-   - Automatically available after installing Dingo
+3. **dingo-lsp** (LSP server)
+   - The extension first checks `dingo.lsp.path`, then a bundled `bin/dingo-lsp*`, then `$PATH`.
+   - If `dingo-lsp` or `gopls` is missing, the extension can prompt to install it with `go install`.
 
 **Note:** Syntax highlighting works without these requirements. LSP features require all three.
 
@@ -185,7 +186,13 @@ The extension provides several settings to customize behavior:
   "dingo.showTranspileNotifications": false,
 
   // LSP server log level: debug, info, warn, error (default: info)
-  "dingo.lsp.logLevel": "info"
+  "dingo.lsp.logLevel": "info",
+
+  // Transpile all .dingo files after LSP initialization (default: true)
+  "dingo.lsp.initialWorkspaceTranspile": true,
+
+  // Offer go install prompts for missing dingo-lsp/gopls tools (default: true)
+  "dingo.lsp.offerToolInstallation": true
 }
 ```
 
