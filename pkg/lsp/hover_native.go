@@ -91,6 +91,10 @@ func (s *Server) nativeHover(ctx context.Context, params protocol.HoverParams) (
 // getDocumentSource retrieves the current source for a document
 // This reads from the incremental document manager which tracks live edits
 func (s *Server) getDocumentSource(uri string) ([]byte, error) {
+	if content, ok := s.getLiveDocumentContent(uri); ok {
+		return []byte(content), nil
+	}
+
 	// Try to get from incremental document manager first (live content)
 	doc := s.docManager.GetDocument(uri)
 	if doc != nil {
@@ -112,28 +116,39 @@ func (s *Server) getDocumentSource(uri string) ([]byte, error) {
 // This provides detailed help when hovering over code with errors
 func (s *Server) getErrorHover(uri string, line, col int) *protocol.Hover {
 	s.lastErrorMu.RLock()
-	te := s.lastErrors[uri]
+	entries := append([]errorHoverEntry(nil), s.lastErrors[uri]...)
 	s.lastErrorMu.RUnlock()
 
 	s.config.Logger.Debugf("[Error Hover] Checking for error at URI=%s, line=%d (stored errors: %d)",
 		uri, line, len(s.lastErrors))
 
-	if te == nil {
+	if len(entries) == 0 {
 		s.config.Logger.Debugf("[Error Hover] No stored error for URI")
 		return nil
 	}
 
-	s.config.Logger.Debugf("[Error Hover] Found stored error at line %d, hover line %d", te.Line, line)
-
-	// Check if hover position is on the same line as the error
-	// Allow some tolerance for column position
-	if te.Line != line {
-		s.config.Logger.Debugf("[Error Hover] Line mismatch: error=%d, hover=%d", te.Line, line)
+	var matched *errorHoverEntry
+	for i := range entries {
+		if hoverInDiagnosticRange(line, col, entries[i].Range) {
+			matched = &entries[i]
+			break
+		}
+	}
+	if matched == nil {
+		for i := range entries {
+			if int(entries[i].Range.Start.Line)+1 == line {
+				matched = &entries[i]
+				break
+			}
+		}
+	}
+	if matched == nil {
+		s.config.Logger.Debugf("[Error Hover] No diagnostic range matched hover line=%d col=%d", line, col)
 		return nil
 	}
 
 	// Format rich markdown based on error kind
-	content := formatErrorHoverMarkdown(te)
+	content := formatErrorHoverEntryMarkdown(*matched)
 	if content == "" {
 		return nil
 	}
@@ -144,6 +159,31 @@ func (s *Server) getErrorHover(uri string, line, col int) *protocol.Hover {
 			Value: content,
 		},
 	}
+}
+
+func hoverInDiagnosticRange(line, col int, rng protocol.Range) bool {
+	hoverLine := uint32(max(0, line-1))
+	hoverCol := uint32(max(0, col-1))
+	if hoverLine < rng.Start.Line || hoverLine > rng.End.Line {
+		return false
+	}
+	if rng.Start.Line == rng.End.Line {
+		return hoverCol >= rng.Start.Character && hoverCol <= rng.End.Character
+	}
+	if hoverLine == rng.Start.Line {
+		return hoverCol >= rng.Start.Character
+	}
+	if hoverLine == rng.End.Line {
+		return hoverCol <= rng.End.Character
+	}
+	return true
+}
+
+func formatErrorHoverEntryMarkdown(entry errorHoverEntry) string {
+	if entry.TranspileErr != nil {
+		return formatErrorHoverMarkdown(entry.TranspileErr)
+	}
+	return formatGenericHoverMD(entry.Message)
 }
 
 // formatErrorHoverMarkdown creates rich markdown content for an error

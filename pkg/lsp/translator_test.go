@@ -502,6 +502,103 @@ func TestTranslatePositionErrorPropagationColumn(t *testing.T) {
 	}
 }
 
+func TestTranslatePositionTransformedExpressionKinds(t *testing.T) {
+	dingoSrc := "\tuserLang := user.Settings?.Language\n" +
+		"\tdisplayLang := userLang ?? \"default\"\n" +
+		"\tstatusMsg := match status {\n" +
+		"\t\tStatusActive { message } => message,\n" +
+		"\t}\n"
+	goSrc := "\tvar userLang *string\n" +
+		"\tif user.Settings != nil {\n" +
+		"\t\tuserLang = user.Settings.Language\n" +
+		"\t}\n" +
+		"\tdisplayLang := \"default\"\n" +
+		"\tif userLang != nil {\n" +
+		"\t\tdisplayLang = *userLang\n" +
+		"\t}\n" +
+		"\tstatusMsg := func() string {\n" +
+		"\t\tswitch v := status.(type) {\n" +
+		"\t\tcase StatusActive:\n" +
+		"\t\t\treturn v.message\n" +
+		"\t\t}\n" +
+		"\t}()\n"
+	mappings := []sourcemap.LineMapping{
+		{DingoLine: 1, GoLineStart: 1, GoLineEnd: 4, Kind: "safe_nav"},
+		{DingoLine: 2, GoLineStart: 5, GoLineEnd: 8, Kind: "null_coalesce"},
+		{DingoLine: 3, GoLineStart: 9, GoLineEnd: 14, Kind: "match"},
+	}
+
+	reader := createMockReader(t, dingoSrc, goSrc, mappings)
+	defer reader.Close()
+
+	goPath := "/test/file.go"
+	dingoPath := "/test/file.dingo"
+	cache := &mockSourceMapGetter{
+		readers: map[string]*dmap.Reader{
+			goPath: reader,
+		},
+	}
+	translator := NewTranslator(cache)
+
+	tests := []struct {
+		name      string
+		dingoPos  protocol.Position
+		goPos     protocol.Position
+		wantGoLn  uint32
+		wantDingo uint32
+	}{
+		{
+			name:      "safe navigation",
+			dingoPos:  protocol.Position{Line: 0, Character: 22},
+			goPos:     protocol.Position{Line: 2, Character: 13},
+			wantGoLn:  0,
+			wantDingo: 0,
+		},
+		{
+			name:      "null coalesce",
+			dingoPos:  protocol.Position{Line: 1, Character: 25},
+			goPos:     protocol.Position{Line: 6, Character: 18},
+			wantGoLn:  4,
+			wantDingo: 1,
+		},
+		{
+			name:      "match expression",
+			dingoPos:  protocol.Position{Line: 2, Character: 15},
+			goPos:     protocol.Position{Line: 10, Character: 7},
+			wantGoLn:  8,
+			wantDingo: 2,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name+"_dingo_to_go", func(t *testing.T) {
+			newURI, newPos, err := translator.TranslatePosition(lspuri.File(dingoPath), tc.dingoPos, DingoToGo)
+			if err != nil {
+				t.Fatalf("TranslatePosition DingoToGo failed: %v", err)
+			}
+			if newURI != lspuri.File(goPath) {
+				t.Fatalf("URI: got %s, want %s", newURI, lspuri.File(goPath))
+			}
+			if newPos.Line != tc.wantGoLn {
+				t.Fatalf("Go line: got %d, want %d", newPos.Line, tc.wantGoLn)
+			}
+		})
+
+		t.Run(tc.name+"_go_to_dingo", func(t *testing.T) {
+			newURI, newPos, err := translator.TranslatePosition(lspuri.File(goPath), tc.goPos, GoToDingo)
+			if err != nil {
+				t.Fatalf("TranslatePosition GoToDingo failed: %v", err)
+			}
+			if newURI != lspuri.File(dingoPath) {
+				t.Fatalf("URI: got %s, want %s", newURI, lspuri.File(dingoPath))
+			}
+			if newPos.Line != tc.wantDingo {
+				t.Fatalf("Dingo line: got %d, want %d", newPos.Line, tc.wantDingo)
+			}
+		})
+	}
+}
+
 // TestTranslatePositionErrorPropagationColumnMultipleIdentifiers tests column mapping
 // when there are multiple identifiers on a transformed line.
 func TestTranslatePositionErrorPropagationColumnMultipleIdentifiers(t *testing.T) {
