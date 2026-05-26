@@ -3,7 +3,7 @@ package lsp
 import (
 	"context"
 	"encoding/json"
-	"os"
+	"strings"
 
 	"github.com/MadAppGang/dingo/pkg/lint"
 	"github.com/MadAppGang/dingo/pkg/lint/analyzer"
@@ -36,7 +36,7 @@ func (s *Server) handleCodeAction(ctx context.Context, reply jsonrpc2.Replier, r
 
 	// Read file contents
 	dingoPath := params.TextDocument.URI.Filename()
-	src, err := os.ReadFile(dingoPath)
+	src, err := s.getDocumentSource(string(params.TextDocument.URI))
 	if err != nil {
 		// File might not exist yet or be inaccessible - return empty actions
 		s.config.Logger.Debugf("[CodeAction] File not readable, returning empty actions: %v", err)
@@ -50,9 +50,9 @@ func (s *Server) handleCodeAction(ctx context.Context, reply jsonrpc2.Replier, r
 	diagnostics, err := runner.Run(dingoPath, src)
 	if err != nil {
 		// Parse errors are expected when user is actively editing with syntax errors.
-		// Return empty code actions instead of failing - this is graceful degradation.
+		// Still allow diagnostic-driven quick fixes such as auto-imports.
 		s.config.Logger.Debugf("[CodeAction] Refactoring analysis skipped (parse error): %v", err)
-		return reply(ctx, []protocol.CodeAction{}, nil)
+		return reply(ctx, autoImportActions(params, src), nil)
 	}
 
 	s.config.Logger.Debugf("[CodeAction] Found %d diagnostics from refactoring analyzer", len(diagnostics))
@@ -63,6 +63,7 @@ func (s *Server) handleCodeAction(ctx context.Context, reply jsonrpc2.Replier, r
 
 	// Convert diagnostics with fixes to CodeActions
 	var actions []protocol.CodeAction
+	actions = append(actions, autoImportActions(params, src)...)
 	for _, diag := range relevantDiags {
 		if len(diag.Fixes) == 0 {
 			continue
@@ -82,6 +83,136 @@ func (s *Server) handleCodeAction(ctx context.Context, reply jsonrpc2.Replier, r
 
 	s.config.Logger.Infof("[CodeAction] Returning %d code action(s)", len(actions))
 	return reply(ctx, actions, nil)
+}
+
+func autoImportActions(params protocol.CodeActionParams, src []byte) []protocol.CodeAction {
+	var actions []protocol.CodeAction
+	imports := scanImports(src)
+	for _, diag := range params.Context.Diagnostics {
+		name, ok := undefinedIdentifierFromDiagnostic(diag.Message)
+		if !ok {
+			continue
+		}
+		qualifier := name
+		if dot := strings.Index(name, "."); dot > 0 {
+			qualifier = name[:dot]
+		}
+		if _, exists := imports[qualifier]; exists {
+			continue
+		}
+		importPath, ok := autoImportCandidate(qualifier)
+		if !ok {
+			continue
+		}
+		edit, ok := importTextEdit(src, importPath)
+		if !ok {
+			continue
+		}
+		actions = append(actions, protocol.CodeAction{
+			Title:       "Import " + importPath,
+			Kind:        protocol.QuickFix,
+			Diagnostics: []protocol.Diagnostic{diag},
+			IsPreferred: true,
+			Edit: &protocol.WorkspaceEdit{
+				Changes: map[protocol.DocumentURI][]protocol.TextEdit{
+					params.TextDocument.URI: {edit},
+				},
+			},
+		})
+	}
+	return actions
+}
+
+func undefinedIdentifierFromDiagnostic(message string) (string, bool) {
+	const prefix = "undefined: "
+	idx := strings.Index(message, prefix)
+	if idx < 0 {
+		return "", false
+	}
+	rest := strings.TrimSpace(message[idx+len(prefix):])
+	if rest == "" {
+		return "", false
+	}
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return "", false
+	}
+	name := strings.Trim(fields[0], "`'\".,;:()[]{}")
+	return name, name != ""
+}
+
+func autoImportCandidate(qualifier string) (string, bool) {
+	candidates := map[string]string{
+		"bytes":    "bytes",
+		"context":  "context",
+		"encoding": "encoding",
+		"errors":   "errors",
+		"fmt":      "fmt",
+		"http":     "net/http",
+		"io":       "io",
+		"json":     "encoding/json",
+		"log":      "log",
+		"math":     "math",
+		"os":       "os",
+		"path":     "path",
+		"filepath": "path/filepath",
+		"regexp":   "regexp",
+		"sort":     "sort",
+		"strconv":  "strconv",
+		"strings":  "strings",
+		"sync":     "sync",
+		"time":     "time",
+	}
+	path, ok := candidates[qualifier]
+	return path, ok
+}
+
+func importTextEdit(src []byte, importPath string) (protocol.TextEdit, bool) {
+	lines := strings.Split(string(src), "\n")
+	if len(lines) == 0 {
+		return protocol.TextEdit{}, false
+	}
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "import (") {
+			return protocol.TextEdit{
+				Range: protocol.Range{
+					Start: protocol.Position{Line: uint32(i + 1), Character: 0},
+					End:   protocol.Position{Line: uint32(i + 1), Character: 0},
+				},
+				NewText: "\t" + strconvQuote(importPath) + "\n",
+			}, true
+		}
+		if strings.HasPrefix(trimmed, "import ") {
+			indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+			existing := strings.TrimSpace(strings.TrimPrefix(trimmed, "import "))
+			newText := indent + "import (\n" +
+				indent + "\t" + existing + "\n" +
+				indent + "\t" + strconvQuote(importPath) + "\n" +
+				indent + ")"
+			return protocol.TextEdit{
+				Range: protocol.Range{
+					Start: protocol.Position{Line: uint32(i), Character: 0},
+					End:   protocol.Position{Line: uint32(i), Character: uint32(len(line))},
+				},
+				NewText: newText,
+			}, true
+		}
+		if strings.HasPrefix(trimmed, "package ") {
+			return protocol.TextEdit{
+				Range: protocol.Range{
+					Start: protocol.Position{Line: uint32(i + 1), Character: 0},
+					End:   protocol.Position{Line: uint32(i + 1), Character: 0},
+				},
+				NewText: "\nimport " + strconvQuote(importPath) + "\n",
+			}, true
+		}
+	}
+	return protocol.TextEdit{}, false
+}
+
+func strconvQuote(value string) string {
+	return `"` + strings.ReplaceAll(value, `"`, `\"`) + `"`
 }
 
 // createRefactoringRunner creates a lint runner configured for refactoring analysis only
