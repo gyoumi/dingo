@@ -22,9 +22,10 @@ import (
 
 // ServerConfig holds configuration for the LSP server
 type ServerConfig struct {
-	Logger        Logger
-	GoplsPath     string
-	AutoTranspile bool
+	Logger                    Logger
+	GoplsPath                 string
+	AutoTranspile             bool
+	InitialWorkspaceTranspile bool
 }
 
 // EditorType represents the detected LSP client/editor
@@ -66,12 +67,17 @@ type Server struct {
 	transpileDiags map[string][]protocol.Diagnostic // URI -> transpiler diagnostics
 	parseDiags     map[string][]protocol.Diagnostic // URI -> incremental parser diagnostics
 
-	// Structured error cache - stores TranspileError for rich hover
+	// Structured error cache - stores transpile diagnostics for rich hover
 	lastErrorMu sync.RWMutex
-	lastErrors  map[string]*transpiler.TranspileError // URI -> structured error
+	lastErrors  map[string][]errorHoverEntry // URI -> structured errors/diagnostics
 
 	// Semantic manager for native hover (Phase 1)
 	semanticManager *semantic.Manager
+
+	// Live document content independent of parser success. Diagnostics must use
+	// the user's current buffer even when incremental parsing cannot update.
+	documentMu      sync.RWMutex
+	documentContent map[string]string
 
 	// Debounced transpilation for responsive diagnostics
 	transpileDebounce   map[string]*transpileDebounceState
@@ -80,6 +86,14 @@ type Server struct {
 
 	// Call hierarchy context for stateful call hierarchy protocol
 	callHierarchyCtx *CallHierarchyContext
+
+	workspaceTranspileOnce sync.Once
+}
+
+type errorHoverEntry struct {
+	Range        protocol.Range
+	Message      string
+	TranspileErr *transpiler.TranspileError
 }
 
 // transpileDebounceState tracks debounced transpilation for a single file
@@ -127,7 +141,8 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		goplsDiags:          make(map[string][]protocol.Diagnostic),
 		transpileDiags:      make(map[string][]protocol.Diagnostic),
 		parseDiags:          make(map[string][]protocol.Diagnostic),
-		lastErrors:          make(map[string]*transpiler.TranspileError),
+		lastErrors:          make(map[string][]errorHoverEntry),
+		documentContent:     make(map[string]string),
 		transpileDebounce:   make(map[string]*transpileDebounceState),
 		transpileDebounceMs: 300, // 300ms debounce for responsive typing
 		callHierarchyCtx:    NewCallHierarchyContext(),
@@ -152,6 +167,97 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 // dingoToGoPath converts a Dingo path to its Go output path using server config.
 func (s *Server) dingoToGoPath(dingoPath string) string {
 	return dingoToGoPathWithConfig(dingoPath, s.dingoConfig)
+}
+
+func (s *Server) setDocumentContent(uri, content string) {
+	s.documentMu.Lock()
+	defer s.documentMu.Unlock()
+	if s.documentContent == nil {
+		s.documentContent = make(map[string]string)
+	}
+	s.documentContent[uri] = content
+}
+
+func (s *Server) getLiveDocumentContent(uri string) (string, bool) {
+	s.documentMu.RLock()
+	defer s.documentMu.RUnlock()
+	content, ok := s.documentContent[uri]
+	return content, ok
+}
+
+func (s *Server) deleteDocumentContent(uri string) {
+	s.documentMu.Lock()
+	defer s.documentMu.Unlock()
+	delete(s.documentContent, uri)
+}
+
+func (s *Server) updateDocumentContent(uri string, changes []protocol.TextDocumentContentChangeEvent) string {
+	content, _ := s.getLiveDocumentContent(uri)
+	for _, change := range changes {
+		if isFullDocumentChange(change) {
+			content = change.Text
+			continue
+		}
+		next, err := applyIncrementalTextChange(content, change)
+		if err != nil {
+			s.config.Logger.Warnf("[DocumentContent] Failed to apply incremental change, using change text as full content: %v", err)
+			content = change.Text
+			continue
+		}
+		content = next
+	}
+	s.setDocumentContent(uri, content)
+	return content
+}
+
+func isFullDocumentChange(change protocol.TextDocumentContentChangeEvent) bool {
+	return change.Range.Start.Line == 0 &&
+		change.Range.Start.Character == 0 &&
+		change.Range.End.Line == 0 &&
+		change.Range.End.Character == 0 &&
+		change.RangeLength == 0
+}
+
+func applyIncrementalTextChange(content string, change protocol.TextDocumentContentChangeEvent) (string, error) {
+	start, ok := offsetForLSPPosition(content, change.Range.Start)
+	if !ok {
+		return "", fmt.Errorf("invalid start position")
+	}
+	end, ok := offsetForLSPPosition(content, change.Range.End)
+	if !ok || end < start {
+		return "", fmt.Errorf("invalid end position")
+	}
+	return content[:start] + change.Text + content[end:], nil
+}
+
+func offsetForLSPPosition(content string, pos protocol.Position) (int, bool) {
+	line := uint32(0)
+	lineStart := 0
+	for i, r := range content {
+		if line == pos.Line {
+			end := i
+			for end < len(content) && content[end] != '\n' {
+				end++
+			}
+			charOffset := lineStart + int(pos.Character)
+			if charOffset > end {
+				return 0, false
+			}
+			return charOffset, true
+		}
+		if r == '\n' {
+			line++
+			lineStart = i + 1
+		}
+	}
+	if line == pos.Line {
+		charOffset := lineStart + int(pos.Character)
+		if charOffset > len(content) {
+			return 0, false
+		}
+		return charOffset, true
+	}
+	return 0, false
 }
 
 // createTranspileFunc creates a transpile function for the semantic manager
@@ -285,6 +391,12 @@ func (s *Server) handleRequest(ctx context.Context, reply jsonrpc2.Replier, req 
 		return s.handleCodeAction(ctx, reply, req)
 	case "textDocument/formatting":
 		return s.handleFormatting(ctx, reply, req)
+	case "textDocument/rename":
+		return s.handleRename(ctx, reply, req)
+	case "textDocument/prepareRename":
+		return s.handlePrepareRename(ctx, reply, req)
+	case "textDocument/signatureHelp":
+		return s.handleSignatureHelp(ctx, reply, req)
 	// Code navigation methods
 	case "textDocument/references":
 		return s.handleReferences(ctx, reply, req)
@@ -294,7 +406,7 @@ func (s *Server) handleRequest(ctx context.Context, reply jsonrpc2.Replier, req 
 		return s.handleDocumentSymbol(ctx, reply, req)
 	case "workspace/symbol":
 		return s.handleWorkspaceSymbol(ctx, reply, req)
-	case "callHierarchy/prepare":
+	case "textDocument/prepareCallHierarchy", "callHierarchy/prepare":
 		return s.handlePrepareCallHierarchy(ctx, reply, req)
 	case "callHierarchy/incomingCalls":
 		return s.handleIncomingCalls(ctx, reply, req)
@@ -385,13 +497,6 @@ func (s *Server) handleInitialize(ctx context.Context, reply jsonrpc2.Replier, r
 			}
 		}
 
-		// CRITICAL: Transpile all .dingo files BEFORE gopls initializes
-		// This ensures gopls sees a complete workspace with all Go files present.
-		// Without this, gopls can't resolve cross-package references because
-		// dependency packages (like middleware/) might not have Go files yet.
-		if s.transpiler != nil {
-			s.transpileWorkspace(ctx)
-		}
 	}
 
 	// Forward initialize to gopls
@@ -416,10 +521,16 @@ func (s *Server) handleInitialize(ctx context.Context, reply jsonrpc2.Replier, r
 			CompletionProvider: &protocol.CompletionOptions{
 				TriggerCharacters: []string{".", ":", " "},
 			},
+			SignatureHelpProvider: &protocol.SignatureHelpOptions{
+				TriggerCharacters: []string{"(", ","},
+			},
 			HoverProvider:              goplsResult.Capabilities.HoverProvider,
 			DefinitionProvider:         goplsResult.Capabilities.DefinitionProvider,
 			TypeDefinitionProvider:     goplsResult.Capabilities.TypeDefinitionProvider,
 			DocumentFormattingProvider: true,
+			RenameProvider: &protocol.RenameOptions{
+				PrepareProvider: true,
+			},
 			CodeActionProvider: &protocol.CodeActionOptions{
 				CodeActionKinds: []protocol.CodeActionKind{
 					protocol.QuickFix,
@@ -442,7 +553,8 @@ func (s *Server) handleInitialize(ctx context.Context, reply jsonrpc2.Replier, r
 
 	s.initialized = true
 	s.config.Logger.Debugf("Sending initialize response to client")
-	s.config.Logger.Infof("Server initialized (auto-transpile: %v)", s.config.AutoTranspile)
+	s.config.Logger.Infof("Server initialized (auto-transpile: %v, initial-workspace-transpile: %v)",
+		s.config.AutoTranspile, s.config.InitialWorkspaceTranspile)
 
 	return reply(ctx, result, nil)
 }
@@ -459,6 +571,8 @@ func (s *Server) handleInitialized(ctx context.Context, reply jsonrpc2.Replier, 
 		s.config.Logger.Warnf("gopls initialized notification failed: %v", err)
 	}
 
+	s.startInitialWorkspaceTranspile()
+
 	return reply(ctx, nil, nil)
 }
 
@@ -471,10 +585,13 @@ func (s *Server) handleShutdown(ctx context.Context, reply jsonrpc2.Replier, req
 		if err := s.watcher.Close(); err != nil {
 			s.config.Logger.Warnf("File watcher close failed: %v", err)
 		}
+		s.watcher = nil
 	}
 
 	// Shutdown gopls
-	if err := s.gopls.Shutdown(ctx); err != nil {
+	shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := s.gopls.Shutdown(shutdownCtx); err != nil {
 		s.config.Logger.Warnf("gopls shutdown failed: %v", err)
 	}
 
@@ -485,6 +602,15 @@ func (s *Server) handleShutdown(ctx context.Context, reply jsonrpc2.Replier, req
 // handleExit processes the exit notification
 func (s *Server) handleExit(ctx context.Context, reply jsonrpc2.Replier, req jsonrpc2.Request) error {
 	s.config.Logger.Infof("Exit requested")
+	conn, _ := s.GetConn()
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		if conn != nil {
+			if err := conn.Close(); err != nil {
+				s.config.Logger.Debugf("IDE connection close after exit failed: %v", err)
+			}
+		}
+	}()
 	return reply(ctx, nil, nil)
 }
 
@@ -500,6 +626,7 @@ func (s *Server) handleDidOpen(ctx context.Context, reply jsonrpc2.Replier, req 
 	if isDingoFile(params.TextDocument.URI) {
 		dingoPath := params.TextDocument.URI.Filename()
 		s.config.Logger.Infof("[didOpen] Opened .dingo file: %s", dingoPath)
+		s.setDocumentContent(string(params.TextDocument.URI), params.TextDocument.Text)
 
 		// Run linter on open (provides immediate feedback)
 		go s.runLintOnOpen(ctx, params.TextDocument.URI)
@@ -572,6 +699,7 @@ func (s *Server) handleDidChange(ctx context.Context, reply jsonrpc2.Replier, re
 	// We translate positions during queries instead
 	if isDingoFile(params.TextDocument.URI) {
 		s.config.Logger.Debugf("Changed .dingo file (not forwarding to gopls): %s", params.TextDocument.URI)
+		content := s.updateDocumentContent(string(params.TextDocument.URI), params.ContentChanges)
 
 		// Update incremental parser (used for completion context, not diagnostics)
 		if err := s.docManager.UpdateDocument(string(params.TextDocument.URI), params.ContentChanges); err != nil {
@@ -589,7 +717,6 @@ func (s *Server) handleDidChange(ctx context.Context, reply jsonrpc2.Replier, re
 		// This runs even if incremental parsing failed - the full transpiler
 		// will catch errors and publish transpile diagnostics.
 		if s.config.AutoTranspile {
-			content := s.docManager.GetContent(string(params.TextDocument.URI))
 			if content != "" {
 				s.scheduleTranspileFromBuffer(params.TextDocument.URI, content)
 			}
@@ -651,6 +778,7 @@ func (s *Server) handleDidClose(ctx context.Context, reply jsonrpc2.Replier, req
 	// CRITICAL FIX D1: When .dingo file closes, close corresponding .go file with gopls
 	if isDingoFile(params.TextDocument.URI) {
 		s.config.Logger.Debugf("Closed .dingo file: %s", params.TextDocument.URI)
+		s.deleteDocumentContent(string(params.TextDocument.URI))
 
 		// Close incremental parser for this document
 		s.docManager.CloseDocument(string(params.TextDocument.URI))
@@ -703,9 +831,23 @@ func (s *Server) handleHover(ctx context.Context, reply jsonrpc2.Replier, req js
 	return s.handleHoverWithTranslation(ctx, reply, req)
 }
 
+func (s *Server) startInitialWorkspaceTranspile() {
+	if !s.config.AutoTranspile || !s.config.InitialWorkspaceTranspile || s.transpiler == nil {
+		return
+	}
+
+	s.workspaceTranspileOnce.Do(func() {
+		transpileCtx := s.ctx
+		if transpileCtx == nil {
+			transpileCtx = context.Background()
+		}
+		go s.transpileWorkspace(transpileCtx)
+	})
+}
+
 // transpileWorkspace transpiles all .dingo files in the workspace.
-// This is called during initialization to ensure gopls has a complete
-// view of all Go files before it starts indexing.
+// This runs after LSP initialization so the initialize response is not blocked
+// by workspace-wide transpilation or diagnostics.
 func (s *Server) transpileWorkspace(ctx context.Context) {
 	if s.workspacePath == "" {
 		return
@@ -854,7 +996,7 @@ func (s *Server) publishDingoDiagnostics(uri protocol.DocumentURI, diagnostics [
 	// Prepare params
 	params := protocol.PublishDiagnosticsParams{
 		URI:         uri,
-		Diagnostics: diagnostics,
+		Diagnostics: s.sanitizeDiagnostics(uri, diagnostics),
 	}
 
 	// Use server context if available, otherwise background
@@ -915,7 +1057,7 @@ func (s *Server) updateAndPublishDiagnostics(uri protocol.DocumentURI, source st
 	// Prepare params
 	params := protocol.PublishDiagnosticsParams{
 		URI:         uri,
-		Diagnostics: merged,
+		Diagnostics: s.sanitizeDiagnostics(uri, merged),
 	}
 
 	// Use server context if available
@@ -934,6 +1076,48 @@ func (s *Server) updateAndPublishDiagnostics(uri protocol.DocumentURI, source st
 	s.config.Logger.Infof("[Diagnostics] Published %d merged diagnostics for %s (lint=%d, gopls=%d, transpile=%d, parse=%d)",
 		len(merged), uri,
 		len(s.lintDiags[uriStr]), len(s.goplsDiags[uriStr]), len(s.transpileDiags[uriStr]), len(s.parseDiags[uriStr]))
+}
+
+func (s *Server) sanitizeDiagnostics(uri protocol.DocumentURI, diagnostics []protocol.Diagnostic) []protocol.Diagnostic {
+	if len(diagnostics) == 0 {
+		return diagnostics
+	}
+	source, err := s.getDocumentSource(string(uri))
+	if err != nil || len(source) == 0 {
+		for i := range diagnostics {
+			if positionAfter(diagnostics[i].Range.Start, diagnostics[i].Range.End) ||
+				diagnostics[i].Range.Start == diagnostics[i].Range.End {
+				diagnostics[i].Range.End = diagnostics[i].Range.Start
+				diagnostics[i].Range.End.Character++
+			}
+		}
+		return diagnostics
+	}
+
+	result := make([]protocol.Diagnostic, len(diagnostics))
+	copy(result, diagnostics)
+	for i := range result {
+		rng := result[i].Range
+		startLine := clampSourceLine(source, int(rng.Start.Line)+1)
+		endLine := clampSourceLine(source, int(rng.End.Line)+1)
+		if endLine < startLine {
+			endLine = startLine
+		}
+
+		startLen := getLineLengthFromSource(uri.Filename(), source, startLine)
+		endLen := getLineLengthFromSource(uri.Filename(), source, endLine)
+		startChar := clampInt(int(rng.Start.Character), 0, startLen)
+		endChar := clampInt(int(rng.End.Character), 0, endLen)
+		if startLine == endLine && endChar <= startChar {
+			endChar = startChar + 1
+		}
+
+		result[i].Range = protocol.Range{
+			Start: protocol.Position{Line: uint32(startLine - 1), Character: uint32(startChar)},
+			End:   protocol.Position{Line: uint32(endLine - 1), Character: uint32(endChar)},
+		}
+	}
+	return result
 }
 
 // forwardToGopls forwards unknown requests directly to gopls
@@ -984,23 +1168,16 @@ func (s *Server) executeTranspileFromBuffer(uri protocol.DocumentURI, content st
 		// Transpilation failed - publish error diagnostic
 		s.config.Logger.Infof("[Debounce] Transpile FAILED for %s: %v", dingoPath, err)
 
-		// Store structured error for rich hover
-		uriStr := string(uri)
-		if te := extractTranspileError(err); te != nil {
-			s.lastErrorMu.Lock()
-			s.lastErrors[uriStr] = te
-			s.lastErrorMu.Unlock()
-		}
-
 		formatter := GetFormatterForEditor(s.editorType)
-		diagnostic := ParseTranspileError(dingoPath, err, formatter)
-		if diagnostic != nil {
+		diagnostics := ParseTranspileDiagnostics(dingoPath, []byte(content), err, formatter)
+		if len(diagnostics) > 0 {
+			s.storeErrorHovers(string(uri), diagnostics, err)
 			s.config.Logger.Infof("[Debounce] Publishing transpile diagnostic: line=%d, msg=%s",
-				diagnostic.Range.Start.Line, diagnostic.Message)
+				diagnostics[0].Range.Start.Line, diagnostics[0].Message)
 			// Clear gopls diagnostics when transpilation fails - the .go file is stale
 			// and gopls errors would point to wrong lines
 			s.updateAndPublishDiagnostics(uri, "gopls", []protocol.Diagnostic{})
-			s.updateAndPublishDiagnostics(uri, "transpile", []protocol.Diagnostic{*diagnostic})
+			s.updateAndPublishDiagnostics(uri, "transpile", diagnostics)
 		} else {
 			s.config.Logger.Warnf("[Debounce] ParseTranspileError returned nil for: %v", err)
 		}
@@ -1010,9 +1187,7 @@ func (s *Server) executeTranspileFromBuffer(uri protocol.DocumentURI, content st
 	// Transpilation succeeded - clear transpile diagnostics and stored error
 	s.updateAndPublishDiagnostics(uri, "transpile", []protocol.Diagnostic{})
 	uriStr := string(uri)
-	s.lastErrorMu.Lock()
-	delete(s.lastErrors, uriStr)
-	s.lastErrorMu.Unlock()
+	s.clearErrorHovers(uriStr)
 
 	// Calculate output paths using unified path calculation
 	paths, err := transpiler.CalculateOutputPaths(dingoPath, s.dingoConfig)
@@ -1049,6 +1224,45 @@ func (s *Server) executeTranspileFromBuffer(uri protocol.DocumentURI, content st
 	s.config.Logger.Debugf("[Debounce] Transpile complete for %s", dingoPath)
 }
 
+func (s *Server) ensureSourceMapForQuery(uri protocol.DocumentURI) {
+	dingoPath := uri.Filename()
+	paths, err := transpiler.CalculateOutputPaths(dingoPath, s.dingoConfig)
+	if err != nil {
+		s.config.Logger.Warnf("[Query] Failed to calculate output paths for %s: %v", dingoPath, err)
+		return
+	}
+
+	if !sourceMapNeedsRefresh(dingoPath, paths.GoPath, paths.DmapPath, s.mapCache) {
+		return
+	}
+
+	source, err := s.getDocumentSource(string(uri))
+	if err != nil {
+		s.config.Logger.Warnf("[Query] Failed to read Dingo source for refresh: %v", err)
+		return
+	}
+	s.config.Logger.Infof("[Query] Refreshing generated Go and dmap before LSP query: %s", dingoPath)
+	s.executeTranspileFromBuffer(uri, string(source))
+}
+
+func sourceMapNeedsRefresh(dingoPath, goPath, dmapPath string, cache *SourceMapCache) bool {
+	if cache == nil {
+		return true
+	}
+	reader, err := cache.Get(goPath)
+	if err != nil || reader == nil {
+		return true
+	}
+
+	dingoInfo, dingoErr := os.Stat(dingoPath)
+	goInfo, goErr := os.Stat(goPath)
+	dmapInfo, dmapErr := os.Stat(dmapPath)
+	if dingoErr != nil || goErr != nil || dmapErr != nil {
+		return true
+	}
+	return dmapInfo.ModTime().Before(dingoInfo.ModTime()) || goInfo.ModTime().Before(dingoInfo.ModTime())
+}
+
 // extractTranspileError unwraps errors to find a TranspileError if present
 func extractTranspileError(err error) *transpiler.TranspileError {
 	if err == nil {
@@ -1063,6 +1277,32 @@ func extractTranspileError(err error) *transpiler.TranspileError {
 		return extractTranspileError(unwrapped)
 	}
 	return nil
+}
+
+func (s *Server) storeErrorHovers(uri string, diagnostics []protocol.Diagnostic, err error) {
+	te := extractTranspileError(err)
+	entries := make([]errorHoverEntry, 0, len(diagnostics))
+	for _, diag := range diagnostics {
+		entries = append(entries, errorHoverEntry{
+			Range:        diag.Range,
+			Message:      diag.Message,
+			TranspileErr: te,
+		})
+	}
+
+	s.lastErrorMu.Lock()
+	defer s.lastErrorMu.Unlock()
+	if len(entries) == 0 {
+		delete(s.lastErrors, uri)
+		return
+	}
+	s.lastErrors[uri] = entries
+}
+
+func (s *Server) clearErrorHovers(uri string) {
+	s.lastErrorMu.Lock()
+	defer s.lastErrorMu.Unlock()
+	delete(s.lastErrors, uri)
 }
 
 // getServerContext safely retrieves the server context

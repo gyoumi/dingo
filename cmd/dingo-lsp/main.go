@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 
 	"github.com/MadAppGang/dingo/pkg/lsp"
 	"github.com/MadAppGang/dingo/pkg/version"
@@ -17,21 +19,24 @@ const maxLogSize = 5 * 1024 * 1024 // 5MB max log file size
 var logger lsp.Logger
 
 func main() {
-	// Handle --version flag
-	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-v") {
+	opts, err := parseOptions(os.Args[1:])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dingo-lsp: %v\n", err)
+		os.Exit(2)
+	}
+	if opts.version {
 		fmt.Printf("dingo-lsp %s\n", version.Version)
 		return
 	}
 
-	// Configure logging from environment variable
-	logLevel := os.Getenv("DINGO_LSP_LOG")
+	logLevel := opts.logLevel
 	if logLevel == "" {
 		logLevel = "info"
 	}
 
 	// Configure log output - stderr by default, optionally to file
 	var logOutput io.Writer = os.Stderr
-	logFile := os.Getenv("DINGO_LSP_LOGFILE")
+	logFile := opts.logFile
 	if logFile != "" {
 		// Rotate log file if too large
 		rotateLogFile(logFile)
@@ -47,7 +52,7 @@ func main() {
 	logger = lsp.NewLogger(logLevel, logOutput)
 
 	// Add SQLite logger if enabled via environment variable
-	sqliteLogPath := os.Getenv("DINGO_LSP_SQLITE")
+	sqliteLogPath := opts.sqliteLogPath
 	if sqliteLogPath != "" {
 		sqliteLogger, err := lsp.NewSQLiteLogger(sqliteLogPath, logLevel)
 		if err != nil {
@@ -77,9 +82,10 @@ func main() {
 
 	// Create LSP proxy server
 	server, err := lsp.NewServer(lsp.ServerConfig{
-		Logger:        logger,
-		GoplsPath:     goplsPath,
-		AutoTranspile: true, // Default from user decision
+		Logger:                    logger,
+		GoplsPath:                 goplsPath,
+		AutoTranspile:             opts.autoTranspile,
+		InitialWorkspaceTranspile: opts.initialWorkspaceTranspile,
 	})
 	if err != nil {
 		logger.Fatalf("Failed to create server: %v", err)
@@ -113,6 +119,63 @@ func main() {
 	<-conn.Done()
 	logger.Infof("JSON-RPC2 connection handler finished")
 	logger.Infof("Server stopped")
+}
+
+type options struct {
+	version                   bool
+	stdio                     bool
+	logLevel                  string
+	logFile                   string
+	sqliteLogPath             string
+	autoTranspile             bool
+	initialWorkspaceTranspile bool
+}
+
+func parseOptions(args []string) (options, error) {
+	opts := options{
+		logLevel:                  getenvDefault("DINGO_LSP_LOG", "info"),
+		logFile:                   os.Getenv("DINGO_LSP_LOGFILE"),
+		sqliteLogPath:             os.Getenv("DINGO_LSP_SQLITE"),
+		autoTranspile:             getenvBoolDefault("DINGO_AUTO_TRANSPILE", true),
+		initialWorkspaceTranspile: getenvBoolDefault("DINGO_INITIAL_WORKSPACE_TRANSPILE", true),
+	}
+
+	fs := flag.NewFlagSet("dingo-lsp", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.BoolVar(&opts.version, "version", false, "print version")
+	fs.BoolVar(&opts.version, "v", false, "print version")
+	fs.BoolVar(&opts.stdio, "stdio", true, "use stdio transport")
+	fs.StringVar(&opts.logLevel, "log-level", opts.logLevel, "log level")
+	fs.StringVar(&opts.logFile, "log-file", opts.logFile, "log file path")
+	fs.StringVar(&opts.sqliteLogPath, "sqlite-log", opts.sqliteLogPath, "SQLite log database path")
+	fs.BoolVar(&opts.autoTranspile, "auto-transpile", opts.autoTranspile, "enable auto-transpilation")
+	fs.BoolVar(&opts.initialWorkspaceTranspile, "initial-workspace-transpile", opts.initialWorkspaceTranspile, "transpile workspace after initialization")
+	if err := fs.Parse(args); err != nil {
+		return opts, err
+	}
+	if fs.NArg() != 0 {
+		return opts, fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+	return opts, nil
+}
+
+func getenvDefault(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func getenvBoolDefault(name string, fallback bool) bool {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
 }
 
 // findGopls looks for gopls binary in $PATH

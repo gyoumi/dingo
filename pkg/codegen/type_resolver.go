@@ -869,7 +869,7 @@ func findModuleInfo(startDir string) (modName string, modRoot string) {
 // splitMethodName splits "alias.FuncName" into (alias, funcName).
 // Returns ("", "") if the format is invalid.
 func splitMethodName(methodName string) (alias string, funcName string) {
-	dotIdx := strings.Index(methodName, ".")
+	dotIdx := strings.Index(methodName, ".") // OK: qualified symbol name split, not source position data.
 	if dotIdx <= 0 || dotIdx >= len(methodName)-1 {
 		return "", ""
 	}

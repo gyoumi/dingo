@@ -1133,9 +1133,9 @@ func humanizeParseError(err error) error {
 	isCharError := strings.Contains(msg, "illegal character") || strings.Contains(msg, "invalid character")
 	if isCharError && strings.Contains(msg, "'?'") {
 		// Extract the position prefix if present (e.g., "file.go:10:5: ")
-		posEnd := strings.Index(msg, "legal character") // matches both "il-legal" and "in-valid"
+		posEnd := strings.Index(msg, "legal character") // OK: error-message text, not source position data.
 		if posEnd == -1 {
-			posEnd = strings.Index(msg, "valid character")
+			posEnd = strings.Index(msg, "valid character") // OK: error-message text, not source position data.
 		}
 		prefix := ""
 		if posEnd > 2 {

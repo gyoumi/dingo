@@ -11,6 +11,7 @@ import (
 	"go/types"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/MadAppGang/dingo/pkg/config"
 )
@@ -42,7 +43,10 @@ func untypedToTypedName(kind types.BasicKind) string {
 // sourceImportCache caches packages loaded via source importer.
 // This prevents repeated expensive source parsing when the GC importer
 // fails to fully populate package scopes.
-var sourceImportCache = make(map[string]*types.Package)
+var (
+	sourceImportCacheMu sync.RWMutex
+	sourceImportCache   = make(map[string]*types.Package)
+)
 
 // LambdaTypeInferrer rewrites function literal parameter and return types
 // based on the expected function type from call context.
@@ -982,24 +986,31 @@ func (inf *LambdaTypeInferrer) resolveExternalFunction(sel *ast.SelectorExpr) ty
 // Uses a package-level cache to avoid repeated expensive source parsing.
 func (inf *LambdaTypeInferrer) resolveExternalFunctionViaSourceImporter(pkgPath, funcName string) types.Object {
 	// Check cache first
+	sourceImportCacheMu.RLock()
 	if pkg, ok := sourceImportCache[pkgPath]; ok {
+		sourceImportCacheMu.RUnlock()
 		if pkg == nil {
 			return nil // Previous import failed
 		}
 		return pkg.Scope().Lookup(funcName)
 	}
+	sourceImportCacheMu.RUnlock()
 
 	// Use the source importer which parses Go source files
 	imp := importer.ForCompiler(inf.fset, "source", nil)
 
 	pkg, err := imp.Import(pkgPath)
 	if err != nil {
+		sourceImportCacheMu.Lock()
 		sourceImportCache[pkgPath] = nil // Cache the failure
+		sourceImportCacheMu.Unlock()
 		return nil
 	}
 
 	// Cache the successfully imported package
+	sourceImportCacheMu.Lock()
 	sourceImportCache[pkgPath] = pkg
+	sourceImportCacheMu.Unlock()
 	return pkg.Scope().Lookup(funcName)
 }
 

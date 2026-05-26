@@ -769,7 +769,7 @@ func (n tupleNodeWithPos) Pos() gotoken.Pos {
 func transformTuplePass2(fset *gotoken.FileSet, file *goast.File, checker *typechecker.Checker, src []byte) ([]byte, []sourcemap.LineMapping, error) {
 	// Quick check: do we have any tuple markers?
 	// If not, skip the transformation entirely to avoid overhead
-	if !bytes.Contains(src, []byte("__tuple")) {
+	if !bytes.Contains(src, []byte("__tuple")) { // OK: generated marker presence check, not position mapping.
 		return src, nil, nil
 	}
 

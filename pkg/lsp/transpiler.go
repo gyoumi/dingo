@@ -7,11 +7,13 @@ import (
 	"go/scanner"
 	"go/token"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/MadAppGang/dingo/pkg/config"
 	dingoerrors "github.com/MadAppGang/dingo/pkg/errors"
+	"github.com/MadAppGang/dingo/pkg/sourcemap/dmap"
 	"github.com/MadAppGang/dingo/pkg/transpiler"
 	"github.com/MadAppGang/dingo/pkg/typeloader"
 	"go.lsp.dev/protocol"
@@ -211,32 +213,48 @@ func (at *AutoTranspiler) transpileWithCache(ctx context.Context, dingoPath stri
 		if at.server != nil {
 			formatter = GetFormatterForEditor(at.server.editorType)
 		}
-		diagnostic := ParseTranspileError(dingoPath, err, formatter)
-		if diagnostic != nil && at.server != nil {
+		diagnostics := ParseTranspileDiagnostics(dingoPath, src, err, formatter)
+		if len(diagnostics) > 0 && at.server != nil {
 			at.server.updateAndPublishDiagnostics(uri, "gopls", []protocol.Diagnostic{})
-			at.server.updateAndPublishDiagnostics(uri, "transpile", []protocol.Diagnostic{*diagnostic})
+			at.server.storeErrorHovers(string(uri), diagnostics, err)
+			at.server.updateAndPublishDiagnostics(uri, "transpile", diagnostics)
 		}
 		return
 	}
 
-	// Write output using server's path calculation
-	goPath := at.server.dingoToGoPath(dingoPath)
-	if err := os.WriteFile(goPath, result.GoCode, 0644); err != nil {
-		at.logger.Errorf("Failed to write %s: %v", goPath, err)
+	if at.server == nil {
+		at.logger.Errorf("Auto-transpiler has no server for output path calculation")
 		return
 	}
 
+	paths, err := transpiler.CalculateOutputPaths(dingoPath, at.server.dingoConfig)
+	if err != nil {
+		at.logger.Errorf("Failed to calculate output paths for %s: %v", dingoPath, err)
+		return
+	}
+	if err := os.WriteFile(paths.GoPath, result.GoCode, 0644); err != nil {
+		at.logger.Errorf("Failed to write %s: %v", paths.GoPath, err)
+		return
+	}
+	writer := dmap.NewWriter(result.DingoSource, result.GoCode)
+	if err := writer.WriteFile(paths.DmapPath, result.LineMappings, result.ColumnMappings); err != nil {
+		at.logger.Errorf("Failed to write %s: %v", paths.DmapPath, err)
+		return
+	}
 	at.logger.Debugf("Transpiled: %s", dingoPath)
 
 	// Clear transpile diagnostics
 	if at.server != nil {
 		at.server.updateAndPublishDiagnostics(uri, "transpile", []protocol.Diagnostic{})
+		at.server.clearErrorHovers(string(uri))
 	}
 
 	// Invalidate cache and sync gopls
-	at.mapCache.Invalidate(goPath)
-	if err := at.SyncGoplsWithGoFile(ctx, goPath); err != nil {
-		at.logger.Warnf("Failed to sync gopls with .go file: %v", err)
+	at.mapCache.Invalidate(paths.GoPath)
+	if at.gopls != nil {
+		if err := at.SyncGoplsWithGoFile(ctx, paths.GoPath); err != nil {
+			at.logger.Warnf("Failed to sync gopls with .go file: %v", err)
+		}
 	}
 }
 
@@ -261,12 +279,14 @@ func (at *AutoTranspiler) OnFileChange(ctx context.Context, dingoPath string) {
 		if at.server != nil {
 			formatter = GetFormatterForEditor(at.server.editorType)
 		}
-		diagnostic := ParseTranspileError(dingoPath, err, formatter)
-		if diagnostic != nil && at.server != nil {
+		src, _ := os.ReadFile(dingoPath)
+		diagnostics := ParseTranspileDiagnostics(dingoPath, src, err, formatter)
+		if len(diagnostics) > 0 && at.server != nil {
 			// Clear gopls diagnostics when transpilation fails - the .go file is stale
 			// and gopls errors would point to wrong lines
 			at.server.updateAndPublishDiagnostics(uri, "gopls", []protocol.Diagnostic{})
-			at.server.updateAndPublishDiagnostics(uri, "transpile", []protocol.Diagnostic{*diagnostic})
+			at.server.storeErrorHovers(string(uri), diagnostics, err)
+			at.server.updateAndPublishDiagnostics(uri, "transpile", diagnostics)
 		}
 		return // Don't proceed to gopls sync
 	}
@@ -274,6 +294,7 @@ func (at *AutoTranspiler) OnFileChange(ctx context.Context, dingoPath string) {
 	// Clear transpile diagnostics on successful transpilation
 	if at.server != nil {
 		at.server.updateAndPublishDiagnostics(uri, "transpile", []protocol.Diagnostic{})
+		at.server.clearErrorHovers(string(uri))
 	}
 
 	// Invalidate source map cache using config-aware path calculation
@@ -295,132 +316,206 @@ func (at *AutoTranspiler) SyncGoplsWithGoFile(ctx context.Context, goPath string
 	return at.gopls.SyncFileContent(ctx, goPath)
 }
 
-// ParseTranspileError converts a transpiler error into an LSP diagnostic.
-// Handles multiple error types:
-// - *transpiler.TranspileError: Structured errors from Dingo transpiler
-// - scanner.ErrorList: Errors from Go parser (wrapped by pure_pipeline.go)
-// - Generic errors: Fall back to line 0
-//
-// The formatter parameter formats error messages for the specific editor.
-// Use GetFormatterForEditor() to get the appropriate formatter.
+// ParseTranspileError converts a transpiler error into the first LSP diagnostic.
+// Prefer ParseTranspileDiagnostics in code paths that can publish multiple errors.
 func ParseTranspileError(dingoPath string, err error, formatter ErrorFormatter) *protocol.Diagnostic {
+	diagnostics := ParseTranspileDiagnostics(dingoPath, nil, err, formatter)
+	if len(diagnostics) == 0 {
+		return nil
+	}
+	return &diagnostics[0]
+}
+
+// ParseTranspileDiagnostics converts a transpiler error into one or more LSP
+// diagnostics whose ranges are valid for the Dingo source file.
+func ParseTranspileDiagnostics(dingoPath string, source []byte, err error, formatter ErrorFormatter) []protocol.Diagnostic {
 	if err == nil {
 		return nil
 	}
+	if source == nil {
+		source, _ = os.ReadFile(dingoPath)
+	}
 
-	// Try to unwrap to structured TranspileError
 	var transpileErr *transpiler.TranspileError
 	if errors.As(err, &transpileErr) {
-		// Structured error with position information
-		startChar, endChar := 0, 1
-		if transpileErr.Line > 0 {
-			startChar, endChar = getLineRange(dingoPath, transpileErr.Line)
-		}
-
-		// Use formatter to create editor-appropriate message
 		message := transpileErr.Message
 		if formatter != nil {
 			message = formatter.Format(transpileErr)
 		}
-
-		return &protocol.Diagnostic{
-			Range: protocol.Range{
-				Start: protocol.Position{
-					Line:      uint32(max(0, transpileErr.Line-1)), // 0-based
-					Character: uint32(startChar),
-				},
-				End: protocol.Position{
-					Line:      uint32(max(0, transpileErr.Line-1)),
-					Character: uint32(endChar),
-				},
-			},
-			Severity: protocol.DiagnosticSeverityError,
-			Source:   "dingo",
-			Message:  message,
+		return []protocol.Diagnostic{
+			makeTranspileDiagnostic(dingoPath, source, transpileErr.Line, transpileErr.Col, message),
 		}
 	}
 
-	// Try to unwrap to EnhancedError (from validator)
 	var enhancedErr *dingoerrors.EnhancedError
 	if errors.As(err, &enhancedErr) {
-		// EnhancedError has Line and Column fields (1-indexed)
-		line := enhancedErr.Line
-		col := enhancedErr.Column
-
-		// Get the range for highlighting
-		startChar := 0
-		endChar := 1
-		if line > 0 {
-			_, endChar = getLineRange(dingoPath, line)
-			if col > 0 {
-				startChar = col - 1 // Convert to 0-indexed
-			}
-		}
-
-		return &protocol.Diagnostic{
-			Range: protocol.Range{
-				Start: protocol.Position{
-					Line:      uint32(max(0, line-1)), // 0-based
-					Character: uint32(startChar),
-				},
-				End: protocol.Position{
-					Line:      uint32(max(0, line-1)),
-					Character: uint32(endChar),
-				},
-			},
-			Severity: protocol.DiagnosticSeverityError,
-			Source:   "dingo",
-			Message:  enhancedErr.Message,
+		return []protocol.Diagnostic{
+			makeTranspileDiagnostic(dingoPath, source, enhancedErr.Line, enhancedErr.Column, enhancedErr.Message),
 		}
 	}
 
-	// Try to unwrap to scanner.ErrorList (from Go parser)
-	// This handles errors wrapped by fmt.Errorf in pure_pipeline.go
 	var scannerErrors scanner.ErrorList
 	if errors.As(err, &scannerErrors) && len(scannerErrors) > 0 {
-		// Take the first error (most relevant)
-		firstErr := scannerErrors[0]
-		line := firstErr.Pos.Line
-		col := firstErr.Pos.Column
-
-		// Get the range for highlighting the error location
-		startChar, endChar := 0, 1
-		if line > 0 {
-			_, endChar = getLineRange(dingoPath, line)
+		diagnostics := make([]protocol.Diagnostic, 0, len(scannerErrors))
+		for _, scannerErr := range scannerErrors {
+			line := translateScannerErrorLine(dingoPath, source, scannerErr.Pos.Line, scannerErr.Msg)
+			diagnostics = append(diagnostics, makeTranspileDiagnostic(
+				dingoPath,
+				source,
+				line,
+				scannerErr.Pos.Column,
+				scannerErr.Msg,
+			))
 		}
-
-		// Use the column from the error if available (1-based to 0-based)
-		if col > 0 {
-			startChar = col - 1
-		}
-
-		return &protocol.Diagnostic{
-			Range: protocol.Range{
-				Start: protocol.Position{
-					Line:      uint32(max(0, line-1)), // 0-based
-					Character: uint32(startChar),
-				},
-				End: protocol.Position{
-					Line:      uint32(max(0, line-1)),
-					Character: uint32(endChar),
-				},
-			},
-			Severity: protocol.DiagnosticSeverityError,
-			Source:   "dingo",
-			Message:  firstErr.Msg,
-		}
+		return diagnostics
 	}
 
-	// Fallback: generic error at top of file
-	return &protocol.Diagnostic{
+	return []protocol.Diagnostic{
+		makeTranspileDiagnostic(dingoPath, source, 1, 1, err.Error()),
+	}
+}
+
+func translateScannerErrorLine(dingoPath string, source []byte, reportedLine int, message string) int {
+	if reportedLine <= sourceLineCount(source) {
+		return reportedLine
+	}
+
+	if line, ok := likelyDelimiterErrorLine(source, message); ok {
+		return line
+	}
+
+	paths, err := transpiler.CalculateOutputPaths(dingoPath, nil)
+	if err != nil {
+		return reportedLine
+	}
+	goLine, ok := physicalGoLineForDirectiveLine(paths.GoPath, reportedLine)
+	if !ok {
+		return reportedLine
+	}
+	reader, err := dmap.Open(paths.DmapPath)
+	if err != nil {
+		return reportedLine
+	}
+	defer reader.Close()
+
+	dingoLine, _ := reader.GoLineToDingoLine(goLine)
+	if dingoLine < 1 {
+		return reportedLine
+	}
+	if dingoLine >= sourceLineCount(source)-1 {
+		if line, ok := likelyDelimiterErrorLine(source, message); ok {
+			return line
+		}
+	}
+	return dingoLine
+}
+
+func likelyDelimiterErrorLine(source []byte, message string) (int, bool) {
+	line, _, ok := likelyDelimiterErrorPosition(source, message)
+	return line, ok
+}
+
+func likelyDelimiterErrorPosition(source []byte, message string) (int, int, bool) {
+	lines := strings.Split(string(source), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := stripStringLiterals(lines[i])
+		if strings.Count(line, "(") > strings.Count(line, ")") {
+			return i + 1, strings.LastIndex(line, "(") + 1, true
+		}
+	}
+	if !strings.Contains(message, "before newline") && !strings.Contains(message, "expected ')'") {
+		return 0, 0, false
+	}
+	return 0, 0, false
+}
+
+func stripStringLiterals(line string) string {
+	var b strings.Builder
+	inString := false
+	escaped := false
+	for _, r := range line {
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if r == '\\' {
+				escaped = true
+				continue
+			}
+			if r == '"' {
+				inString = false
+			}
+			continue
+		}
+		if r == '"' {
+			inString = true
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func physicalGoLineForDirectiveLine(goPath string, reportedLine int) (int, bool) {
+	entries, err := parseLineDirectives(goPath)
+	if err != nil || len(entries) == 0 {
+		return 0, false
+	}
+	for i := range entries {
+		entry := entries[i]
+		if reportedLine < entry.dingoLine {
+			continue
+		}
+		nextGoLine := int(^uint(0) >> 1)
+		if i+1 < len(entries) {
+			nextGoLine = entries[i+1].goLine
+		}
+		goLine := entry.goLine + 1 + (reportedLine - entry.dingoLine)
+		if goLine < nextGoLine {
+			return goLine, true
+		}
+	}
+	return 0, false
+}
+
+func makeTranspileDiagnostic(dingoPath string, source []byte, line, col int, message string) protocol.Diagnostic {
+	line = clampSourceLine(source, line)
+	startChar, endChar := diagnosticRangeForSourcePosition(dingoPath, source, line, col)
+
+	return protocol.Diagnostic{
 		Range: protocol.Range{
-			Start: protocol.Position{Line: 0, Character: 0},
-			End:   protocol.Position{Line: 0, Character: 0},
+			Start: protocol.Position{
+				Line:      uint32(max(0, line-1)),
+				Character: uint32(startChar),
+			},
+			End: protocol.Position{
+				Line:      uint32(max(0, line-1)),
+				Character: uint32(endChar),
+			},
 		},
 		Severity: protocol.DiagnosticSeverityError,
 		Source:   "dingo",
-		Message:  err.Error(),
+		Message:  message,
 	}
+}
+
+func diagnosticRangeForSourcePosition(dingoPath string, source []byte, line, col int) (int, int) {
+	startChar, endChar := getLineRangeFromSource(dingoPath, source, line)
+	if col > 0 {
+		if len(source) == 0 {
+			startChar = col - 1
+			endChar = col
+		} else {
+			lineLen := getLineLengthFromSource(dingoPath, source, line)
+			startChar = clampInt(col-1, 0, lineLen)
+			endChar = clampInt(startChar+1, startChar+1, lineLen)
+		}
+	}
+	if endChar <= startChar {
+		endChar = startChar + 1
+	}
+	return startChar, endChar
 }
 
 // getLineRange returns the start and end character positions for a line.
@@ -432,7 +527,10 @@ func getLineRange(filePath string, lineNum int) (int, int) {
 	if err != nil {
 		return 0, 1 // Fallback to first character
 	}
+	return getLineRangeFromSource(filePath, src, lineNum)
+}
 
+func getLineRangeFromSource(filePath string, src []byte, lineNum int) (int, int) {
 	// Use token.FileSet to get line boundaries
 	fset := token.NewFileSet()
 	file := fset.AddFile(filePath, fset.Base(), len(src))
@@ -467,4 +565,41 @@ func getLineRange(filePath string, lineNum int) (int, int) {
 	}
 
 	return startChar, lineLen
+}
+
+func getLineLengthFromSource(filePath string, src []byte, lineNum int) int {
+	_, end := getLineRangeFromSource(filePath, src, lineNum)
+	return end
+}
+
+func clampSourceLine(src []byte, line int) int {
+	if len(src) == 0 {
+		return max(1, line)
+	}
+	lineCount := sourceLineCount(src)
+	return clampInt(line, 1, lineCount)
+}
+
+func sourceLineCount(src []byte) int {
+	if len(src) == 0 {
+		return 1
+	}
+	fset := token.NewFileSet()
+	file := fset.AddFile("", fset.Base(), len(src))
+	file.SetLinesForContent(src)
+	lineCount := file.LineCount()
+	if lineCount == 0 {
+		lineCount = 1
+	}
+	return lineCount
+}
+
+func clampInt(value, minValue, maxValue int) int {
+	if value < minValue {
+		return minValue
+	}
+	if value > maxValue {
+		return maxValue
+	}
+	return value
 }
