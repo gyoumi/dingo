@@ -23,6 +23,8 @@ func (s *Server) handleReferences(
 
 	s.config.Logger.Debugf("[References] Request for URI=%s, Line=%d, Char=%d",
 		params.TextDocument.URI.Filename(), params.Position.Line, params.Position.Character)
+	originalURI := params.TextDocument.URI
+	originalPos := params.Position
 
 	// If not a .dingo file, forward directly to gopls
 	if !isDingoFile(params.TextDocument.URI) {
@@ -34,6 +36,9 @@ func (s *Server) handleReferences(
 	goURI, goPos, err := s.translator.TranslatePosition(params.TextDocument.URI, params.Position, DingoToGo)
 	if err != nil {
 		s.config.Logger.Warnf("[References] Position translation failed: %v", err)
+		if nativeResult, ok := s.nativeIdentifierReferences(originalURI, originalPos); ok {
+			return reply(ctx, nativeResult, nil)
+		}
 		// Graceful degradation: try with original position
 		result, err := s.gopls.References(ctx, params)
 		return reply(ctx, result, err)
@@ -50,6 +55,9 @@ func (s *Server) handleReferences(
 	locations, err := s.gopls.References(ctx, params)
 	if err != nil {
 		s.config.Logger.Warnf("[References] gopls error: %v", err)
+		if nativeResult, ok := s.nativeIdentifierReferences(originalURI, originalPos); ok {
+			return reply(ctx, nativeResult, nil)
+		}
 		return reply(ctx, nil, err)
 	}
 
@@ -74,6 +82,11 @@ func (s *Server) handleReferences(
 	}
 
 	s.config.Logger.Debugf("[References] Returning %d locations", len(translated))
+	if len(translated) == 0 {
+		if nativeResult, ok := s.nativeIdentifierReferences(originalURI, originalPos); ok {
+			return reply(ctx, nativeResult, nil)
+		}
+	}
 	return reply(ctx, translated, nil)
 }
 
@@ -164,6 +177,7 @@ func (s *Server) handlePrepareCallHierarchy(ctx context.Context, reply jsonrpc2.
 		params.TextDocument.URI.Filename(), params.Position.Line, params.Position.Character)
 
 	originalDingoURI := params.TextDocument.URI
+	originalDingoPos := params.Position
 
 	// If not a .dingo file, forward directly
 	if !isDingoFile(params.TextDocument.URI) {
@@ -197,6 +211,9 @@ func (s *Server) handlePrepareCallHierarchy(ctx context.Context, reply jsonrpc2.
 	s.config.Logger.Debugf("[CallHierarchy/Prepare] gopls returned %d items", len(goItems))
 
 	if len(goItems) == 0 {
+		if nativeItems, ok := s.nativePrepareCallHierarchy(originalDingoURI, originalDingoPos); ok {
+			return reply(ctx, nativeItems, nil)
+		}
 		return reply(ctx, goItems, nil)
 	}
 
