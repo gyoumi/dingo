@@ -2,7 +2,7 @@
 # Line 55: return user.Settings.Theme.SomeOr("system")
 # Uses token: to automatically find positions
 
-file: examples/03_option/user_settings.dingo
+file: tests/lsp/hover-fixtures/03_option/user_settings.dingo
 
 cases:
   # Test 1: user variable

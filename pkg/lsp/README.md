@@ -193,7 +193,7 @@ defer watcher.Close()
 ### 6. Transpiler Integration (`transpiler.go`)
 
 **Responsibilities:**
-- Execute `dingo build` for transpilation
+- Execute `dingo-lsp auto-transpile` for transpilation
 - Parse transpilation errors into LSP diagnostics
 - Publish errors to IDE
 
@@ -473,7 +473,7 @@ go test ./pkg/lsp/... -bench=. -benchmem
 See [`docs/lsp-debugging.md`](../../docs/lsp-debugging.md) for detailed troubleshooting.
 
 **Quick Checks:**
-1. **Autocomplete not working?** Ensure `.dingo` file is transpiled (`dingo build file.dingo`)
+1. **Autocomplete not working?** Ensure `.dingo` file is transpiled (`dingo-lsp auto-transpile file.dingo`)
 2. **gopls errors?** Check gopls is installed: `gopls version`
 3. **Position off by a few lines?** Source map may be stale, save file to re-transpile
 4. **LSP crashes?** Check logs: `DINGO_LSP_LOG=debug dingo-lsp`
@@ -492,7 +492,7 @@ See [`docs/lsp-debugging.md`](../../docs/lsp-debugging.md) for detailed troubles
 - [ ] Find references (Shift+F12)
 - [ ] Rename refactoring (F2)
 - [ ] Code actions (quick fixes)
-- [ ] Formatting (`dingo fmt`)
+- [ ] Formatting (`LSP formatting`)
 - [ ] Support for Phase IV features (lambdas, ternary, etc.)
 
 **Performance:**

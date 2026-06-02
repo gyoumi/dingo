@@ -1,7 +1,7 @@
 # Hover test spec for pattern matching with enums
 # Tests enum declarations, variant declarations, and variant usages in match expressions
 
-file: examples/04_pattern_matching/event_handler.dingo
+file: tests/lsp/hover-fixtures/04_pattern_matching/event_handler.dingo
 
 cases:
   # Enum declaration

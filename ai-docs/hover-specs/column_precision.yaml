@@ -10,7 +10,7 @@
 #
 # LSP uses character offsets, NOT visual columns (tab = 1 char, not 4)
 
-file: examples/01_error_propagation/http_handler.dingo
+file: tests/lsp/hover-fixtures/01_error_propagation/http_handler.dingo
 
 cases:
   # Test 1: userID variable (char 1 = 'u')

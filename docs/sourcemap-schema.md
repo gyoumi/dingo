@@ -3,13 +3,18 @@
 **Version**: 1
 **Last Updated**: 2025-11-19
 
+> Note: This document describes the legacy JSON source-map format. Current LSP
+> builds use the binary `.dmap` format written under `.dmap/` by
+> `pkg/sourcemap/dmap`. Do not use `.go.map`, inline, or `both` source-map
+> settings for new LSP work.
+
 ## Overview
 
 Dingo source maps provide bidirectional position mapping between original `.dingo` source files and transpiled `.go` files. This enables accurate error reporting, IDE navigation, and debugging support.
 
 ## Format Specification
 
-Dingo uses a **simplified JSON source map format** (version 1) optimized for transpiler use cases. This format is distinct from the [Source Map v3 specification](https://sourcemaps.info/spec.html) used by web browsers.
+Dingo previously used a **simplified JSON source map format** (version 1) optimized for transpiler use cases. Current LSP behavior uses binary `.dmap` files instead.
 
 ### File Extension
 
@@ -18,10 +23,10 @@ Source maps are stored with the `.go.golden.map` extension for golden test files
 - Transpiled: `error_prop_01_simple.go.golden`
 - Source map: `error_prop_01_simple.go.golden.map`
 
-For regular builds:
+For current regular builds:
 - Source: `main.dingo`
 - Transpiled: `main.go`
-- Source map: `main.go.map`
+- Source map: `.dmap/main.dmap`
 
 ## JSON Schema
 
@@ -190,7 +195,7 @@ if err1 != nil {
 }
 ```
 
-**Source Map (`example.go.map`)**:
+**Legacy JSON Source Map (`example.go.map`)**:
 ```json
 {
   "version": 1,
@@ -358,7 +363,7 @@ Use the `pkg/sourcemap` validator to check source map correctness:
 import "github.com/jackMort/dingo/pkg/sourcemap"
 
 // Load and validate
-validator, err := sourcemap.NewValidatorFromFile("main.go.map")
+validator, err := sourcemap.NewValidatorFromFile("main.go.map") // legacy JSON format
 if err != nil {
     log.Fatal(err)
 }
@@ -412,7 +417,6 @@ Version 1 source maps will remain supported. Future versions will:
 - [Source Map v3 Specification](https://sourcemaps.info/spec.html) - Web source map standard (for comparison)
 - [Dingo Preprocessor](../pkg/preprocessor/sourcemap.go) - Implementation
 - [Validation Suite](../pkg/sourcemap/validator.go) - Validation tool
-- [Golden Tests](../tests/golden/README.md) - Example source maps
 
 ## Change Log
 

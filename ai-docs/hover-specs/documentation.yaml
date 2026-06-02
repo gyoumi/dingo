@@ -1,7 +1,7 @@
 # Test hover documentation for external stdlib functions
 # Verifies that hovering on stdlib functions shows their documentation
 
-file: examples/01_error_propagation/http_handler.dingo
+file: tests/lsp/hover-fixtures/01_error_propagation/http_handler.dingo
 
 cases:
   # Test: http.ListenAndServe should include documentation

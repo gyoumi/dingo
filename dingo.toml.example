@@ -55,9 +55,7 @@ go_interop = "opt-in"
 enabled = true
 
 # Source map output format
-# Valid values: "inline", "separate", "both", "none"
-# - inline: Embeds source maps as comments in .go files
-# - separate: Writes .go.map files
-# - both: Generates both inline and separate files
+# Valid values: "separate", "none"
+# - separate: Writes binary .dmap files under .dmap/ for LSP/debugging
 # - none: Disables source maps
-format = "inline"
+format = "separate"

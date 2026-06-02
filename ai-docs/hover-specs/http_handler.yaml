@@ -1,4 +1,4 @@
-# Hover test spec for examples/01_error_propagation/http_handler.dingo
+# Hover test spec for tests/lsp/hover-fixtures/01_error_propagation/http_handler.dingo
 #
 # IMPORTANT: Use explicit 'character:' positions from VS Code SQLite logs
 # to match VS Code behavior exactly. VS Code has a tab expansion offset
@@ -11,7 +11,7 @@
 # - VS Code sends character positions ~3-4 less than visual column when tabs present
 # - Our automated test must use same positions to validate VS Code output
 
-file: examples/01_error_propagation/http_handler.dingo
+file: tests/lsp/hover-fixtures/01_error_propagation/http_handler.dingo
 
 cases:
   # ============================================================
