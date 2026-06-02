@@ -1,0 +1,25 @@
+package main
+
+// Test: Basic pattern matching
+// Feature: Pattern matching with match expression
+// Complexity: basic
+
+enum Status {
+	Pending,
+	Active,
+	Complete,
+}
+
+func getStatusMessage(s Status) string {
+	return match s {
+		Pending => "Waiting to start",
+		Active => "Currently running",
+		Complete => "Finished",
+	}
+}
+
+func main() {
+	status := Status.Active()
+	msg := getStatusMessage(status)
+	println(msg)
+}
