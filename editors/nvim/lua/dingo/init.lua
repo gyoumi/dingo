@@ -5,9 +5,6 @@ function M.setup(opts)
   config.setup(opts)
 
   require("dingo.lsp").setup()
-  require("dingo.format").setup()
-  require("dingo.lint").setup()
-  require("dingo.commands").setup()
 
   -- Attempt treesitter registration
   local ts_ok = require("dingo.treesitter").register()
