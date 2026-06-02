@@ -1,5 +1,5 @@
 # Hover test spec for guard keyword
-file: examples/12_guard/user_service.dingo
+file: tests/lsp/hover-fixtures/12_guard/user_service.dingo
 
 cases:
   # Line 47: guard user := findUser(id) else |err| {

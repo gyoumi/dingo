@@ -3,7 +3,7 @@
 # These tests verify that Go compiler errors are correctly
 # translated from .go positions to .dingo positions.
 
-file: examples/test_diag/undefined_var.dingo
+file: tests/lsp/hover-fixtures/test_diag/undefined_var.dingo
 description: Go type errors (undefined variable)
 
 expected:
@@ -11,4 +11,4 @@ expected:
     line: 7
     severity: error
     source: compiler
-    contains: "undefinedVar"
+    contains: "unknownVar"

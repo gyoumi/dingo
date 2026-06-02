@@ -9,7 +9,7 @@
 # - 'u' of userID is at character offset 1
 # - 'r' parameter is at character offset 25
 
-file: examples/01_error_propagation/http_handler.dingo
+file: tests/lsp/hover-fixtures/01_error_propagation/http_handler.dingo
 
 cases:
   # Test 1: userID starts at char 1 (after tab at char 0)

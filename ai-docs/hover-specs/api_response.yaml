@@ -1,7 +1,7 @@
 # Hover tests for api_response.dingo
 # Tests hover for enum definitions, type switches, constructors
 
-file: examples/05_sum_types/api_response.dingo
+file: tests/lsp/hover-fixtures/05_sum_types/api_response.dingo
 
 cases:
   # Enum definitions

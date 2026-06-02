@@ -29,12 +29,10 @@ operator_precedence = "standard"
 # Enable source map generation
 enabled = true
 
-# Source map format: "inline" | "separate" | "both" | "none"
-# - inline: Embedded as base64 comment in .go files (good for development)
-# - separate: Written to .go.map files (good for production)
-# - both: Both inline and separate files
+# Source map format: "separate" | "none"
+# - separate: Written as binary .dmap files under .dmap/ (used by LSP)
 # - none: Disabled
-format = "inline"
+format = "separate"
 
 [debug]
 # Keep internal markers in generated output (default: false)

@@ -8,7 +8,7 @@
 # 02_result/repository.dingo - Result type transformations
 # =============================================================================
 ---
-file: examples/02_result/repository.dingo
+file: tests/lsp/hover-fixtures/02_result/repository.dingo
 cases:
   # Line 54: func FindUserByID(db *sql.DB, id int) Result[User, DBError] {
   - id: 1
@@ -87,7 +87,7 @@ cases:
 # =============================================================================
 # 03_option/user_settings.dingo - Option type transformations
 # =============================================================================
-file: examples/03_option/user_settings.dingo
+file: tests/lsp/hover-fixtures/03_option/user_settings.dingo
 cases:
   # Line 34: Theme       Option[string]
   - id: 1
@@ -122,7 +122,7 @@ cases:
 # =============================================================================
 # 11_result_propagation/user_service.dingo - Result with error propagation
 # =============================================================================
-file: examples/11_result_propagation/user_service.dingo
+file: tests/lsp/hover-fixtures/11_result_propagation/user_service.dingo
 cases:
   # Line 91: func FindUser(db *sql.DB, id int) Result[User, ServiceError] {
   - id: 1
@@ -166,7 +166,7 @@ cases:
 # =============================================================================
 # 12_guard/user_service.dingo - Result with guard clauses
 # =============================================================================
-file: examples/12_guard/user_service.dingo
+file: tests/lsp/hover-fixtures/12_guard/user_service.dingo
 cases:
   # Line 25: func findUser(id int) Result[User, string] {
   - id: 1
@@ -202,7 +202,7 @@ cases:
 # =============================================================================
 # 01_error_propagation/http_handler.dingo - Error prop transforms
 # =============================================================================
-file: examples/01_error_propagation/http_handler.dingo
+file: tests/lsp/hover-fixtures/01_error_propagation/http_handler.dingo
 cases:
   # Lambda parameters in error propagation
   - id: 1
@@ -252,7 +252,7 @@ cases:
 # =============================================================================
 # 04_pattern_matching/event_handler.dingo - Enum and match transforms
 # =============================================================================
-file: examples/04_pattern_matching/event_handler.dingo
+file: tests/lsp/hover-fixtures/04_pattern_matching/event_handler.dingo
 cases:
   # Enum declaration
   - id: 1
@@ -304,7 +304,7 @@ cases:
 # =============================================================================
 # 06_lambdas/data_pipeline.dingo - Lambda transforms
 # =============================================================================
-file: examples/06_lambdas/data_pipeline.dingo
+file: tests/lsp/hover-fixtures/06_lambdas/data_pipeline.dingo
 cases:
   # Lambda parameters should have hover
   - id: 1
@@ -349,7 +349,7 @@ cases:
 # =============================================================================
 # 08_safe_navigation/config.dingo - Safe nav transforms
 # =============================================================================
-file: examples/08_safe_navigation/config.dingo
+file: tests/lsp/hover-fixtures/08_safe_navigation/config.dingo
 cases:
   # Fields in safe nav chain should have hover
   - id: 1
@@ -384,7 +384,7 @@ cases:
 # =============================================================================
 # 10_null_coalesce/defaults.dingo - Null coalesce transforms
 # =============================================================================
-file: examples/10_null_coalesce/defaults.dingo
+file: tests/lsp/hover-fixtures/10_null_coalesce/defaults.dingo
 cases:
   - id: 1
     line: 37

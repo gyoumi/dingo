@@ -104,7 +104,7 @@ Open VSCode settings (Cmd+, or Code → Preferences → Settings) and add:
    ```
 
 2. **Open the LSP demo folder in the file explorer:**
-   - Navigate to `examples/lsp-demo/`
+   - Navigate to `tests/lsp/`
    - You should see:
      - `demo.dingo`
      - `pattern-matching-test.dingo` (NEW)
@@ -274,10 +274,10 @@ Open VSCode settings (Cmd+, or Code → Preferences → Settings) and add:
 **Verify transpilation:**
 ```bash
 # Check that .go file was created/updated
-ls -l examples/lsp-demo/pattern-matching-test.go
+ls -l tests/lsp/pattern-matching-test.go
 
 # Check timestamp is recent (just updated)
-stat examples/lsp-demo/pattern-matching-test.go
+stat tests/lsp/pattern-matching-test.go
 ```
 
 ---
@@ -335,8 +335,8 @@ stat examples/lsp-demo/pattern-matching-test.go
 **Symptoms:** Go-to-definition jumps to .go files instead of .dingo
 
 **Solutions:**
-1. Check source maps exist: `ls examples/lsp-demo/*.go.map`
-2. Transpile manually: `dingo build examples/lsp-demo/pattern-matching-test.dingo`
+1. Check source maps exist: `ls .dmap/tests/lsp/*.dmap`
+2. Transpile manually: `dingo-lsp auto-transpile tests/lsp/01_match/main.dingo`
 3. Restart LSP
 
 ### Issue 4: Pattern matching errors not showing
@@ -346,7 +346,7 @@ stat examples/lsp-demo/pattern-matching-test.go
 **Solutions:**
 1. Ensure transpilation on save is working
 2. Check transpiler output for errors
-3. Manually transpile to see errors: `dingo build file.dingo`
+3. Manually transpile to see errors: `dingo-lsp auto-transpile file.dingo`
 
 ---
 
@@ -426,4 +426,4 @@ Update VSCode settings to use stdio instead of spawning:
 **Questions or Issues?**
 - Check `docs/lsp-debugging.md` for detailed troubleshooting
 - Review `pkg/lsp/README.md` for architecture details
-- See `examples/lsp-demo/README.md` for more test ideas
+- See `tests/lsp/README.md` for more test ideas

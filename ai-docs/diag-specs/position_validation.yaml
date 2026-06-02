@@ -7,7 +7,7 @@
 # checkPermissions should appear on the correct line in Dingo.
 
 ---
-file: examples/01_error_propagation/http_handler.dingo
+file: tests/lsp/hover-fixtures/01_error_propagation/http_handler.dingo
 description: Position validation for error propagation transforms
 
 expected:

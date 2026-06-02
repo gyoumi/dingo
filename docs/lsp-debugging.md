@@ -33,11 +33,11 @@ go install golang.org/x/tools/gopls@latest
 ### Is File Transpiled?
 
 ```bash
-# Check if .go and .go.map files exist
-ls -la myfile.go myfile.go.map
+# Check if generated .go and .dmap files exist
+ls -la myfile.go .dmap/path/to/myfile.dmap
 
 # If not, transpile manually
-dingo build myfile.dingo
+dingo-lsp auto-transpile myfile.dingo
 ```
 
 ## Enabling Debug Logging
@@ -62,6 +62,8 @@ dingo build myfile.dingo
 ```bash
 # Set environment variable
 export DINGO_LSP_LOG=debug
+export DINGO_AUTO_TRANSPILE=true
+export DINGO_INITIAL_WORKSPACE_TRANSPILE=true
 
 # Run dingo-lsp
 dingo-lsp
@@ -74,7 +76,7 @@ dingo-lsp
 - Look for messages like:
   ```
   [DEBUG] Position translated: Dingo{10:15} → Go{18:22}
-  [INFO]  Source map loaded: /path/file.go.map (version 1)
+  [INFO]  Source map loaded: /path/.dmap/file.dmap (version 3)
   [WARN]  gopls crashed, restarting (attempt 1/3)
   [ERROR] Transpilation failed: syntax error at line 42
   ```
@@ -94,10 +96,10 @@ dingo-lsp
 **A. File Not Transpiled**
 ```bash
 # Check if .go file exists
-ls myfile.go myfile.go.map
+ls myfile.go .dmap/path/to/myfile.dmap
 
 # Solution: Transpile manually
-dingo build myfile.dingo
+dingo-lsp auto-transpile myfile.dingo
 
 # Or enable auto-transpile in VSCode settings
 {
@@ -134,7 +136,7 @@ go install golang.org/x/tools/gopls@latest
 ```bash
 # Source map may not match current .dingo file
 # Solution: Re-transpile
-dingo build myfile.dingo
+dingo-lsp auto-transpile myfile.dingo
 
 # Or save file if auto-transpile enabled
 ```
@@ -175,7 +177,7 @@ dingo build myfile.dingo
 
 **A. Transpilation Succeeds (No Errors)**
 - Check if code actually has errors
-- Try: `dingo build myfile.dingo` manually
+- Try: `dingo-lsp auto-transpile myfile.dingo` manually
 
 **B. LSP Not Forwarding Diagnostics**
 - Check LSP logs for diagnostic messages
@@ -187,13 +189,13 @@ dingo build myfile.dingo
 
 ### 5. "File Not Transpiled" Error
 
-**Symptom:** LSP shows "File not transpiled. Run 'dingo build' or enable auto-transpile."
+**Symptom:** LSP shows "File not transpiled. Run 'dingo-lsp auto-transpile' or enable auto-transpile."
 
 **Solutions:**
 
 **A. Manual Transpile**
 ```bash
-dingo build myfile.dingo
+dingo-lsp auto-transpile myfile.dingo
 ```
 
 **B. Enable Auto-Transpile**
@@ -294,7 +296,7 @@ dingo build myfile.dingo
 
 **If this happens:**
 1. File a bug report with example .dingo file
-2. Include source map (.go.map) in report
+2. Include source map (`.dmap`) in report
 3. Specify exact Dingo position and expected vs actual Go position
 
 ## Debugging Workflow
@@ -338,7 +340,7 @@ DINGO_LSP_LOG=debug dingo-lsp 2> lsp-debug.log
 cat myfile.go
 
 # Check source map
-cat myfile.go.map | jq .  # jq for pretty-printing
+ls -la .dmap/path/to/myfile.dmap
 
 # Check .go file compiles
 go build myfile.go
@@ -360,7 +362,7 @@ If issue persists, file a bug report with:
 - Minimal .dingo file that reproduces issue
 - LSP debug logs
 - Transpiled .go file
-- Source map (.go.map)
+- Source map (`.dmap`)
 - Expected vs actual behavior
 - dingo-lsp version: `dingo-lsp --version`
 - gopls version: `gopls version`
