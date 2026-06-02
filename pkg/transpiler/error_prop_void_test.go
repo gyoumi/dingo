@@ -1,6 +1,7 @@
 package transpiler
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -166,5 +167,38 @@ func main() {
 				}
 			}
 		})
+	}
+}
+
+func TestErrorPropInVoidFunctionHasQuestionDiagnosticPosition(t *testing.T) {
+	source := `package main
+
+func describeUser() (string, error) {
+	return "ada", nil
+}
+
+func main() {
+	description := "ada"
+	description?
+}
+`
+
+	_, err := PureASTTranspile([]byte(source), "test_void.dingo")
+	if err == nil {
+		t.Fatal("expected transpilation error")
+	}
+
+	var transpileErr *TranspileError
+	if !errors.As(err, &transpileErr) {
+		t.Fatalf("expected structured TranspileError, got %T: %v", err, err)
+	}
+	if transpileErr.Line != 9 {
+		t.Fatalf("expected diagnostic line 9, got %d (%v)", transpileErr.Line, err)
+	}
+	if transpileErr.Col != 13 {
+		t.Fatalf("expected diagnostic column 13 for '?', got %d (%v)", transpileErr.Col, err)
+	}
+	if transpileErr.Kind != ErrorKindErrorPropagation {
+		t.Fatalf("expected ErrorKindErrorPropagation, got %v", transpileErr.Kind)
 	}
 }
