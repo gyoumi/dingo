@@ -606,8 +606,10 @@ func findOriginalErrorPropPosition(originalSrc []byte, transformedSrc []byte, po
 
 // originalLineInfo stores line/column info from original source for error prop statements
 type originalLineInfo struct {
-	line   int
-	column int
+	line           int
+	column         int
+	questionLine   int
+	questionColumn int
 }
 
 // buildOriginalLineMap scans the original source for error propagation statements
@@ -629,13 +631,30 @@ func buildOriginalLineMap(originalSrc []byte) []originalLineInfo {
 
 	lineInfos := make([]originalLineInfo, 0, len(origLocations))
 	for _, loc := range origLocations {
+		questionLine, questionColumn := offsetToLineCol(originalSrc, loc.ExprEnd-1)
 		lineInfos = append(lineInfos, originalLineInfo{
-			line:   loc.Line,
-			column: loc.Column,
+			line:           loc.Line,
+			column:         loc.Column,
+			questionLine:   questionLine,
+			questionColumn: questionColumn,
 		})
 	}
 
 	return lineInfos
+}
+
+func errorPropDiagnosticLineCol(originalLineInfos []originalLineInfo, origIndex int, src []byte, loc ast.StmtLocation) (line, col int) {
+	if info, ok := originalLineInfoAt(originalLineInfos, origIndex); ok && info.questionLine > 0 && info.questionColumn > 0 {
+		return info.questionLine, info.questionColumn
+	}
+	return offsetToLineCol(src, loc.ExprEnd-1)
+}
+
+func originalLineInfoAt(infos []originalLineInfo, index int) (originalLineInfo, bool) {
+	if index < 0 || index >= len(infos) {
+		return originalLineInfo{}, false
+	}
+	return infos[index], true
 }
 
 // transformErrorPropStatements transforms error propagation statements.
@@ -761,12 +780,23 @@ func transformErrorPropStatements(src []byte, originalSrc []byte, filename strin
 		// Check if enclosing function can propagate errors
 		canPropagate, funcName := codegen.CanPropagateError(result, loc.Start)
 		if !canPropagate {
-			return nil, nil, nil, fmt.Errorf(
+			message := fmt.Sprintf(
 				"cannot use ? operator in function %q which has no error return type; "+
 					"refactor error-prone code into a helper function that returns error, "+
 					"or handle the error explicitly with if err != nil { ... }",
 				funcName,
 			)
+			line, col := errorPropDiagnosticLineCol(originalLineInfos, origIndex, src, loc)
+			return nil, nil, nil, &TranspileError{
+				File:    filename,
+				Line:    line,
+				Col:     col,
+				Message: message,
+				Kind:    ErrorKindErrorPropagation,
+				Data: ErrorPropagationErrorData{
+					Expression: string(exprBytes),
+				},
+			}
 		}
 
 		// Extract lambda body if present (using token positions from finder)
