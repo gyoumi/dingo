@@ -1,0 +1,43 @@
+---
+description: Dingo workflow guidance for investigations, implementation, testing, and review
+alwaysApply: true
+---
+
+# Dingo Workflow
+
+For non-trivial Dingo work, keep detailed analysis in files and return concise summaries.
+
+## Preferred Locations
+
+- Investigations: `ai-docs/analysis/[topic]-analysis.md`
+- Larger sessions: `ai-docs/sessions/YYYYMMDD-HHMMSS/`
+- Test results: `ai-docs/reports/` or a session `04-testing/` folder
+- Reviews: `ai-docs/reports/` or a session `03-reviews/` folder
+
+## Agent Use
+
+- Go architecture: use `golang-architect`.
+- Go implementation: use `golang-developer`.
+- Go testing: use `golang-tester`.
+- Code review: use `code-reviewer`.
+- Broad read-only exploration: use `explore`.
+
+Use subagents when the task is broad, multi-file, or benefits from parallelism. Keep direct edits in the main chat for small, tightly scoped changes.
+
+## Testing
+
+- Use table-driven Go tests for unit behavior.
+- Use LSP fixture files plus hover or diagnostic specs for LSP regressions.
+- Use LSP integration/headless checks for hover, diagnostics, completion, and navigation.
+- Run race tests for concurrent LSP, typechecker, importer, watcher, and transpiler changes.
+
+## Reporting
+
+Return user-facing updates as short summaries with:
+
+- status
+- files or areas touched
+- tests run and result
+- remaining risk or next step
+
+Do not paste long test output or full implementation notes into chat when a file report is more appropriate.

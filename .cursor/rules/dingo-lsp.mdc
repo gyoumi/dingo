@@ -1,0 +1,39 @@
+---
+description: LSP and source-map rules for Dingo generated-code tooling
+globs: pkg/lsp/**/*.go,pkg/sourcemap/**/*.go,pkg/transpiler/**/*.go,pkg/ast/**/*.go,pkg/codegen/**/*.go,cmd/dingo-lsp/**/*.go,cmd/lsp-*/**/*.go
+alwaysApply: false
+---
+
+# Dingo LSP Rules
+
+The Dingo LSP is a proxy around `gopls`. Any hover, completion, diagnostics, definition, or reference behavior must be reasoned about as:
+
+1. Dingo source position
+2. generated Go position
+3. `gopls` response
+4. translated Dingo response
+
+## Source Maps
+
+- `.dmap` files are the LSP source of truth for Dingo-Go mapping.
+- Keep `.dingo`, generated `.go`, and `.dmap` output in sync.
+- Treat stale or missing maps as a first-class failure mode in diagnostics and tests.
+- Prefer token/FileSet-backed mappings over output scanning or byte offsets.
+
+## Testing Expectations
+
+- Before changing `pkg/lsp/`, `pkg/sourcemap/`, `pkg/transpiler/`, or codegen position logic, plan regression coverage.
+- Add targeted tests for transformed syntax: `?`, `?.`, `??`, tuples, enums, match arms, lambdas, tabs, and multi-line expansions.
+- Use headless LSP tests where possible; manual VS Code checks are supporting evidence, not the only validation.
+- Broken pipe, nil definition, empty hover where content is expected, or request timeout should be test failures, not logged as "may be expected".
+
+## Debugging Order
+
+When LSP behavior is wrong:
+
+1. Check server startup and `gopls` availability.
+2. Check whether initialize completed before diagnostics or indexing work.
+3. Check generated Go and `.dmap` freshness.
+4. Trace Dingo-to-Go position translation.
+5. Trace `gopls` response.
+6. Trace Go-to-Dingo response translation.
