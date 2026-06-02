@@ -1,0 +1,84 @@
+package main
+
+// Test: Exhaustive pattern matching
+// Feature: Compiler ensures all cases covered
+// Complexity: intermediate
+
+// dingo:n:0
+type ColorTag uint8
+
+const (
+	ColorTagRed ColorTag = iota
+	ColorTagGreen
+	ColorTagBlue
+	ColorTagRGB
+)
+
+type Color struct {
+	tag   ColorTag
+	rgb_b *int
+	rgb_g *int
+	rgb_r *int
+}
+
+func ColorRed() Color {
+	return Color{tag: ColorTagRed}
+}
+func ColorGreen() Color {
+	return Color{tag: ColorTagGreen}
+}
+func ColorBlue() Color {
+	return Color{tag: ColorTagBlue}
+}
+func ColorRGB(r int, g int, b int) Color {
+	return Color{tag: ColorTagRGB, rgb_r: &r, rgb_g: &g, rgb_b: &b}
+}
+func (e Color) IsRed() bool {
+	return e.tag == ColorTagRed
+}
+func (e Color) IsGreen() bool {
+	return e.tag == ColorTagGreen
+}
+func (e Color) IsBlue() bool {
+	return e.tag == ColorTagBlue
+}
+func (e Color) IsRGB() bool {
+	return e.tag == ColorTagRGB
+}
+func colorToHex(c Color) string {
+	var result string
+	// DINGO_MATCH_START: c
+	scrutinee := c
+	switch scrutinee.tag {
+	case ColorTagRed:
+		// DINGO_PATTERN: ColorRed
+		result = "#FF0000"
+	case ColorTagGreen:
+		// DINGO_PATTERN: ColorGreen
+		result = "#00FF00"
+	case ColorTagBlue:
+		// DINGO_PATTERN: ColorBlue
+		result = "#0000FF"
+	case ColorTagRGB{r, g, b}:
+		// DINGO_PATTERN: ColorRGB{r, g, b}
+		result = "#" + toHex(r) + toHex(g) + toHex(b)
+	}
+	return result
+	panic("unreachable: match is exhaustive")
+	// DINGO_MATCH_END
+
+}
+func toHex(n int) string {
+	// Simplified hex conversion
+	if n < 16 {
+		return "0" + string(n)
+	}
+	return string(n)
+}
+func main() {
+	red := ColorRed()
+	custom := ColorRGB{r: 128, g: 64, b: 32}
+
+	println("Red:", colorToHex(red))
+	println("Custom:", colorToHex(custom))
+}

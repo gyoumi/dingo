@@ -1,0 +1,62 @@
+package main
+
+// Test: Basic pattern matching
+// Feature: Pattern matching with match expression
+// Complexity: basic
+
+type Status interface {
+	isStatus()
+	IsPending() bool
+	IsActive() bool
+	IsComplete() bool
+}
+
+type StatusPending struct{}
+
+func (StatusPending) isStatus() {}
+func NewStatusPending() Status  { return StatusPending{} }
+
+type StatusActive struct{}
+
+func (StatusActive) isStatus() {}
+func NewStatusActive() Status  { return StatusActive{} }
+
+type StatusComplete struct{}
+
+func (StatusComplete) isStatus() {}
+func NewStatusComplete() Status  { return StatusComplete{} }
+
+func IsStatusPending(v Status) bool     { _, ok := v.(StatusPending); return ok }
+func IsStatusActive(v Status) bool      { _, ok := v.(StatusActive); return ok }
+func IsStatusComplete(v Status) bool    { _, ok := v.(StatusComplete); return ok }
+func (StatusPending) IsPending() bool   { return true }
+func (StatusPending) IsActive() bool    { return false }
+func (StatusPending) IsComplete() bool  { return false }
+func (StatusActive) IsPending() bool    { return false }
+func (StatusActive) IsActive() bool     { return true }
+func (StatusActive) IsComplete() bool   { return false }
+func (StatusComplete) IsPending() bool  { return false }
+func (StatusComplete) IsActive() bool   { return false }
+func (StatusComplete) IsComplete() bool { return true }
+
+func getStatusMessage(s Status) string {
+	return func() string {
+		switch s {
+		default:
+			Status_Pending := s
+			return "Waiting to start"
+		default:
+			Status_Active := s
+			return "Currently running"
+		default:
+			Status_Complete := s
+			return "Finished"
+		}
+	}()
+}
+
+func main() {
+	status := Status_Active()
+	msg := getStatusMessage(status)
+	println(msg)
+}

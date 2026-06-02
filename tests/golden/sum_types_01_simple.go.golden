@@ -1,0 +1,33 @@
+package main
+
+
+type StatusTag uint8
+
+const (
+	StatusTagPending StatusTag = iota
+	StatusTagActive
+	StatusTagComplete
+)
+
+type Status struct {
+	tag StatusTag
+}
+
+func StatusPending() Status {
+	return Status{tag: StatusTagPending}
+}
+func StatusActive() Status {
+	return Status{tag: StatusTagActive}
+}
+func StatusComplete() Status {
+	return Status{tag: StatusTagComplete}
+}
+func (e Status) IsPending() bool {
+	return e.tag == StatusTagPending
+}
+func (e Status) IsActive() bool {
+	return e.tag == StatusTagActive
+}
+func (e Status) IsComplete() bool {
+	return e.tag == StatusTagComplete
+}
