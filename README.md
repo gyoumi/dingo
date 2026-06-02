@@ -3,6 +3,19 @@
 This repository provides a fixed Dingo language server implementation.
 It focuses on the local Dingo language server dingo-lsp with source-map aware editor behavior diagnostics hover completion formatting and navigation.
 
+## Quickstart
+
+VS Code or Cursor
+
+    ./scripts/setup-vscode-lsp.sh PROJECT_DIR
+
+Neovim
+
+    ./scripts/setup-neovim-lsp.sh
+
+Both scripts run ./scripts/setup-lsp-deps.sh before editor setup
+Dependency install is included
+
 Dingo is a Go-like meta-language that transpiles .dingo files to idiomatic Go. The normal Dingo compiler and CLI come from the upstream Dingo project. This checkout contains a local version of the Dingo LSP that you can build and point your editor at instead of using the default or upstream dingo-lsp binary.
 
 ## What This Repository Contains
@@ -62,22 +75,6 @@ Use the absolute path to the resulting binary when configuring editors. This avo
 ```sh
 realpath ./bin/dingo-lsp
 ```
-
-## Quick Setup Scripts
-
-Requires Go
-
-Dependency helper ./scripts/setup-lsp-deps.sh
-
-The editor scripts call the helper automatically
-
-VS Code or Cursor ./scripts/setup-vscode-lsp.sh PATH_TO_YOUR_DINGO_PROJECT
-
-This builds the local dingo-lsp binary and writes project-local editor settings
-
-Neovim ./scripts/setup-neovim-lsp.sh
-
-This builds the local dingo-lsp binary for Neovim
 
 ## VS Code and Cursor
 
