@@ -182,33 +182,6 @@ export async function activateLSPClient(context: vscode.ExtensionContext): Promi
     // Register commands only if not already registered (prevents double-registration errors)
     const commands = await vscode.commands.getCommands(true);
 
-    if (!commands.includes('dingo.transpileCurrentFile')) {
-        context.subscriptions.push(
-            vscode.commands.registerCommand('dingo.transpileCurrentFile', async () => {
-                const editor = vscode.window.activeTextEditor;
-                if (!editor || editor.document.languageId !== 'dingo') {
-                    vscode.window.showErrorMessage('Not a Dingo file');
-                    return;
-                }
-
-                const filePath = editor.document.uri.fsPath;
-                const terminal = vscode.window.createTerminal('Dingo Transpile');
-                terminal.sendText(`dingo build ${filePath}`);
-                terminal.show();
-            })
-        );
-    }
-
-    if (!commands.includes('dingo.transpileWorkspace')) {
-        context.subscriptions.push(
-            vscode.commands.registerCommand('dingo.transpileWorkspace', async () => {
-                const terminal = vscode.window.createTerminal('Dingo Transpile');
-                terminal.sendText('dingo build ./...');
-                terminal.show();
-            })
-        );
-    }
-
     if (!commands.includes('dingo.restartLSP')) {
         context.subscriptions.push(
             vscode.commands.registerCommand('dingo.restartLSP', async () => {

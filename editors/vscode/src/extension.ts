@@ -1,9 +1,6 @@
 import * as vscode from 'vscode';
 import { GoldenFileSupport } from './goldenFileSupport';
 import { activateLSPClient, deactivateLSPClient, getLSPClient } from './lspClient';
-import { DingoTaskProvider, registerBuildCommands } from './taskProvider';
-import { registerDebugCommands } from './debugProvider';
-import { registerDingoDebugger } from './dingoDebugAdapter';
 
 export async function activate(context: vscode.ExtensionContext) {
     console.log('Dingo extension activating...');
@@ -78,19 +75,6 @@ export async function activate(context: vscode.ExtensionContext) {
     await activateLSPClient(context);
 
     // Register task provider for build/run tasks
-    const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    const taskProvider = new DingoTaskProvider(workspaceRoot);
-    context.subscriptions.push(
-        vscode.tasks.registerTaskProvider(DingoTaskProvider.DingoType, taskProvider)
-    );
-
-    // Register Dingo debugger (delegates to Go debugger)
-    registerDingoDebugger(context);
-
-    // Register build and debug commands
-    registerBuildCommands(context);
-    registerDebugCommands(context);
-
     // Command: Compare with source/golden file
     const goldenFileSupport = new GoldenFileSupport();
     context.subscriptions.push(

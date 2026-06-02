@@ -12,21 +12,7 @@ function M.check()
     health.error("Neovim 0.8+ required")
   end
 
-  -- Check dingo CLI
-  if vim.fn.executable("dingo") == 1 then
-    local result = vim.system({ "dingo", "--version" }, { text = true }):wait()
-    if result.code == 0 then
-      health.ok("dingo executable found: " .. vim.trim(result.stdout or ""))
-    else
-      health.warn("dingo found but --version failed: " .. (result.stderr or ""))
-    end
-  else
-    health.error("dingo executable not found", {
-      "Install: go install github.com/MadAppGang/dingo/cmd/dingo@latest",
-    })
-  end
-
-  -- Check dingo-lsp binary
+  -- Check dingo-lsp
   if vim.fn.executable("dingo-lsp") == 1 then
     health.ok("dingo-lsp executable found")
   else
