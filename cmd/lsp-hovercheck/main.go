@@ -21,9 +21,8 @@ import (
 
 var (
 	specGlob   = flag.String("spec", "", "Glob pattern for YAML spec files (e.g., ai-docs/hover-specs/*.yaml)")
-	autoScan   = flag.String("auto-scan", "", "Glob pattern for .dingo files to auto-scan (e.g., examples/*/*.dingo)")
+	autoScan   = flag.String("auto-scan", "", "Glob pattern for .dingo files to auto-scan")
 	dingoLSP   = flag.String("dingo-lsp", "./editors/vscode/server/bin/dingo-lsp", "Path to dingo-lsp binary")
-	dingoBin   = flag.String("dingo", "./dingo", "Path to dingo binary")
 	timeout    = flag.Int("timeout", 30, "Timeout in seconds for LSP operations")
 	verbose    = flag.Bool("verbose", false, "Verbose output")
 	jsonOutput = flag.Bool("json", false, "Output results as JSON")
@@ -43,15 +42,15 @@ func main() {
 
 	// Probe mode: test hover at each position on a line
 	if *probeLine != "" {
-		probeLineHovers(*probeLine, *dingoLSP, *dingoBin, *timeout, *retries)
+		probeLineHovers(*probeLine, *dingoLSP, *timeout, *retries)
 		return
 	}
 
 	// Require at least one of --spec or --auto-scan
 	if *specGlob == "" && *autoScan == "" {
-		fmt.Fprintf(os.Stderr, "Usage: lsp-hovercheck --spec <glob> [--auto-scan <glob>]\n")
+		fmt.Fprintf(os.Stderr, "  --auto-scan <glob>                    Auto-scan .dingo files\n")
 		fmt.Fprintf(os.Stderr, "  --spec ai-docs/hover-specs/*.yaml     Run YAML spec tests\n")
-		fmt.Fprintf(os.Stderr, "  --auto-scan examples/*/*.dingo        Auto-scan .dingo files\n")
+		fmt.Fprintf(os.Stderr, "  --auto-scan <glob>                    Auto-scan .dingo files\n")
 		fmt.Fprintf(os.Stderr, "  Both flags can be used together\n")
 		os.Exit(1)
 	}
@@ -74,12 +73,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	if _, err := os.Stat(*dingoBin); os.IsNotExist(err) {
-		fmt.Fprintf(os.Stderr, "dingo not found at: %s\n", *dingoBin)
-		fmt.Fprintf(os.Stderr, "Build it with: go build -o %s ./cmd/dingo\n", *dingoBin)
-		os.Exit(1)
-	}
-
 	// Get workspace root (directory containing go.mod)
 	workspaceRoot, err := findWorkspaceRoot()
 	if err != nil {
@@ -96,7 +89,6 @@ func main() {
 			fmt.Printf("Auto-scan pattern: %s\n", *autoScan)
 		}
 		fmt.Printf("dingo-lsp: %s\n", *dingoLSP)
-		fmt.Printf("dingo: %s\n", *dingoBin)
 		fmt.Println()
 	}
 
@@ -168,14 +160,14 @@ func main() {
 			fmt.Printf("=== Processing %s ===\n", specFile)
 		}
 
-		// Build the dingo file
+		// Generate Go and source-map files
 		dingoFile := filepath.Join(workspaceRoot, spec.File)
 		if *verbose {
-			fmt.Printf("Building: %s\n", dingoFile)
+			fmt.Printf("Transpiling: %s\n", dingoFile)
 		}
 
-		if err := buildDingoFile(*dingoBin, dingoFile); err != nil {
-			fmt.Fprintf(os.Stderr, "Error building %s: %v\n", dingoFile, err)
+		if err := transpileDingoFile(dingoFile); err != nil {
+			fmt.Fprintf(os.Stderr, "Error transpiling %s: %v\n", dingoFile, err)
 			continue
 		}
 
@@ -311,11 +303,11 @@ func printJSONResults(results []CaseResult) {
 }
 
 // probeLineHovers tests hover at each position on a line to find where results change
-func probeLineHovers(spec, lspPath, dingoBin string, timeoutSec, retries int) {
+func probeLineHovers(spec, lspPath string, timeoutSec, retries int) {
 	// Parse file:linenum or file:linenum:start-end
 	parts := strings.Split(spec, ":")
 	if len(parts) < 2 || len(parts) > 3 {
-		fmt.Fprintf(os.Stderr, "Invalid format. Use: file:linenum or file:linenum:start-end\n")
+		fmt.Fprintf(os.Stderr, "Invalid format. Use: file:linenum\n")
 		os.Exit(1)
 	}
 
@@ -357,10 +349,10 @@ func probeLineHovers(spec, lspPath, dingoBin string, timeoutSec, retries int) {
 		endCol = visualWidth
 	}
 
-	// Build the dingo file first
-	fmt.Printf("Building %s...\n", filename)
-	if err := buildDingoFile(dingoBin, filename); err != nil {
-		fmt.Fprintf(os.Stderr, "Build error: %v\n", err)
+	// Generate Go and source-map files first.
+	fmt.Printf("Transpiling %s...\n", filename)
+	if err := transpileDingoFile(filename); err != nil {
+		fmt.Fprintf(os.Stderr, "Transpile error: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -460,7 +452,7 @@ func debugLinePositions(spec string) {
 	// Parse file:linenum
 	parts := strings.Split(spec, ":")
 	if len(parts) != 2 {
-		fmt.Fprintf(os.Stderr, "Invalid format. Use: file:linenum (e.g., examples/01_error_propagation/http_handler.dingo:55)\n")
+		fmt.Fprintf(os.Stderr, "Invalid format. Use: file:linenum\n")
 		os.Exit(1)
 	}
 

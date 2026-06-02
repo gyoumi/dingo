@@ -103,7 +103,7 @@ func (c *SourceMapCache) Get(goFilePath string) (*dmap.Reader, error) {
 	if err != nil {
 		if os.IsNotExist(err) {
 			c.logger.Debugf("[SourceMapCache] File does not exist: %s", dmapPath)
-			return nil, fmt.Errorf("source map not found: %s (transpile .dingo file first: dingo build)", dmapPath)
+			return nil, fmt.Errorf("source map not found: %s (save the .dingo file or run dingo-lsp auto-transpile)", dmapPath)
 		}
 		c.logger.Debugf("[SourceMapCache] Failed to open dmap: %v", err)
 		return nil, fmt.Errorf("failed to read source map %s: %w", dmapPath, err)
@@ -157,7 +157,7 @@ func (c *SourceMapCache) Size() int {
 }
 
 // calculateDmapPath calculates the .dmap file path in the project root .dmap/ folder.
-// Example: /project/examples/03_option/user.dingo -> /project/.dmap/examples/03_option/user.dmap
+// Example: source files map to matching entries under .dmap.
 func calculateDmapPath(dingoPath string) (string, error) {
 	return calculateDmapPathWithConfig(dingoPath, nil)
 }

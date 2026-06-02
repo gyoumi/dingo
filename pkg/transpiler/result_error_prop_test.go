@@ -17,7 +17,7 @@ import (
 // This test should FAIL until the Result type error propagation is implemented.
 func TestResultTypeErrorPropagation(t *testing.T) {
 	// Read the test file
-	testFile := filepath.Join("..", "..", "tests", "golden", "result_error_prop_test.dingo")
+	testFile := filepath.Join("testdata", "result_error_prop_test.dingo")
 	source, err := os.ReadFile(testFile)
 	if err != nil {
 		t.Fatalf("failed to read test file: %v", err)

@@ -6,7 +6,7 @@
 // Usage:
 //
 //	lsp-diagcheck --spec ai-docs/diag-specs/*.yaml
-//	lsp-diagcheck --file examples/test.dingo --verbose
+//	lsp-diagcheck --file <fixture.dingo> --verbose
 package main
 
 import (
@@ -24,7 +24,6 @@ var (
 	editCycle     = flag.Bool("edit-cycle", false, "Test edit cycle: valid->invalid->valid")
 	autosaveCycle = flag.Bool("autosave-cycle", false, "Test edit cycle WITH file saves (mimics VS Code auto-save)")
 	dingoLSP      = flag.String("dingo-lsp", "./editors/vscode/server/bin/dingo-lsp", "Path to dingo-lsp binary")
-	dingoBin      = flag.String("dingo", "./dingo", "Path to dingo binary")
 	timeout       = flag.Int("timeout", 30, "Timeout in seconds for LSP operations")
 	verbose       = flag.Bool("verbose", false, "Verbose output")
 	waitTime      = flag.Int("wait", 3, "Seconds to wait for diagnostics")
@@ -49,12 +48,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	if _, err := os.Stat(*dingoBin); os.IsNotExist(err) {
-		fmt.Fprintf(os.Stderr, "dingo not found at: %s\n", *dingoBin)
-		fmt.Fprintf(os.Stderr, "Build it with: go build -o %s ./cmd/dingo\n", *dingoBin)
-		os.Exit(1)
-	}
-
 	// Get workspace root
 	workspaceRoot, err := findWorkspaceRoot()
 	if err != nil {
@@ -65,7 +58,6 @@ func main() {
 	if *verbose {
 		fmt.Printf("Workspace root: %s\n", workspaceRoot)
 		fmt.Printf("dingo-lsp: %s\n", *dingoLSP)
-		fmt.Printf("dingo: %s\n", *dingoBin)
 		fmt.Println()
 	}
 
