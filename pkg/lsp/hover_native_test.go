@@ -80,8 +80,7 @@ func TestNativeHover_Operator(t *testing.T) {
 	}
 	workspaceRoot := getWorkspaceRoot(t)
 	lspBinary := getLSPBinary(t, workspaceRoot)
-	buildExamples(t, workspaceRoot)
-	examplePath := filepath.Join(workspaceRoot, "examples", "101_combined", "showcase.dingo")
+	examplePath := filepath.Join(workspaceRoot, "tests", "lsp", "hover-fixtures", "101_combined", "showcase.dingo")
 	sourceBytes, err := os.ReadFile(examplePath)
 	if err != nil {
 		t.Fatalf("read showcase fixture: %v", err)

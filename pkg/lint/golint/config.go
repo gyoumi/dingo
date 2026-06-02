@@ -59,7 +59,7 @@ func DefaultConfig() *Config {
 
 	// Disable linters that are noisy on generated code
 	cfg.Linters.Disable = []string{
-		"gofmt",      // We format with dingo fmt, not gofmt
+		"gofmt",      // Dingo formatting is handled by the LSP
 		"goimports",  // Import management handled by transpiler
 		"golint",     // Deprecated, replaced by revive
 		"stylecheck", // Style issues handled by Dingo linter

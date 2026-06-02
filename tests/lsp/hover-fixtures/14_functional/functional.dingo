@@ -1,0 +1,12 @@
+package main
+
+import "github.com/MadAppGang/dingo/pkg/dgo"
+
+func main() {
+	numbers := []int{1, 2, 3, 4}
+
+	doubled := dgo.Map(numbers, |x| x * 2)
+	evens := dgo.Filter(numbers, |x| x%2 == 0)
+
+	_, _ = doubled, evens
+}

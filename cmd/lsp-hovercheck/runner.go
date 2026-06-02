@@ -3,10 +3,12 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/MadAppGang/dingo/pkg/config"
+	"github.com/MadAppGang/dingo/pkg/transpiler"
 )
 
 // Runner executes hover test specs
@@ -207,12 +209,15 @@ func (r *Runner) runCase(client *LSPClient, tc TestCase, lines []string, docURI 
 	return result
 }
 
-// buildDingoFile runs dingo build on a file
-func buildDingoFile(dingoBin, dingoFile string) error {
-	cmd := exec.Command(dingoBin, "build", "--no-mascot", dingoFile)
-	output, err := cmd.CombinedOutput()
+// transpileDingoFile writes generated Go and source maps for a fixture.
+func transpileDingoFile(dingoFile string) error {
+	cfg, err := config.LoadFromDir(filepath.Dir(dingoFile))
 	if err != nil {
-		return fmt.Errorf("dingo build failed: %v\n%s", err, string(output))
+		return fmt.Errorf("loading config: %w", err)
+	}
+	tr := transpiler.NewWithConfig(cfg)
+	if err := tr.TranspileFile(dingoFile); err != nil {
+		return fmt.Errorf("transpiling fixture: %w", err)
 	}
 	return nil
 }

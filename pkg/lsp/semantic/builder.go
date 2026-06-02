@@ -73,8 +73,10 @@ func (b *Builder) Build() (*Map, error) {
 	entities = append(entities, b.detectOperators()...)              // KindOperator, etc.
 	entities = append(entities, b.detectLambdaParams()...)           // KindLambda, hardcoded error type
 	entities = append(entities, b.detectEnumVariantOccurrences()...) // KindType for enum variants
-	entities = append(entities, b.detectOptionConstructors()...)     // Custom Description for None/Some
-	entities = append(entities, b.detectGuardKeywords()...)          // Guard statement keyword
+	entities = append(entities, b.detectCoreGenericTypes()...)
+	entities = append(entities, b.detectCoreDgoMethods()...)
+	entities = append(entities, b.detectOptionConstructors()...) // Custom Description for None/Some
+	entities = append(entities, b.detectGuardKeywords()...)      // Guard statement keyword
 
 	// 3. Build and return the map (deduplication: specialized wins)
 	return NewMap(entities), nil
@@ -158,6 +160,14 @@ func (b *Builder) buildObjectLookup() map[string]types.Object {
 		if ident != nil && obj != nil {
 			if _, exists := objByName[ident.Name]; !exists {
 				objByName[ident.Name] = obj
+			}
+		}
+	}
+	for selector, selection := range b.typesInfo.Selections {
+		if selector != nil && selector.Sel != nil && selection != nil && selection.Obj() != nil {
+			name := selector.Sel.Name
+			if _, exists := objByName[name]; !exists {
+				objByName[name] = selection.Obj()
 			}
 		}
 	}
@@ -410,7 +420,105 @@ func (b *Builder) detectOptionConstructors() []SemanticEntity {
 	return entities
 }
 
-// detectGuardKeywords finds guard keywords and creates semantic entities for them
+func (b *Builder) detectCoreGenericTypes() []SemanticEntity {
+	if b.dingoSource == nil || len(b.dingoSource) == 0 {
+		return nil
+	}
+
+	fset := b.dingoFset
+	if fset == nil {
+		fset = token.NewFileSet()
+	}
+
+	tok := tokenizer.NewWithFileSet(b.dingoSource, fset, b.dingoFile)
+	tokens, err := tok.Tokenize()
+	if err != nil {
+		return nil
+	}
+
+	var entities []SemanticEntity
+	for _, t := range tokens {
+		if t.Kind != tokenizer.IDENT {
+			continue
+		}
+
+		var description string
+		switch t.Lit {
+		case "Result":
+			description = "```dingo\nResult[T, E]\n```\n\nDingo result type backed by `dgo.Result[T, E]`."
+		case "Option":
+			description = "```dingo\nOption[T]\n```\n\nDingo optional type backed by `dgo.Option[T]`."
+		default:
+			continue
+		}
+
+		entities = append(entities, SemanticEntity{
+			Line:   t.Line,
+			Col:    t.Column,
+			EndCol: t.Column + len(t.Lit),
+			Kind:   KindType,
+			Context: &DingoContext{
+				Description: description,
+			},
+		})
+	}
+
+	return entities
+}
+
+func (b *Builder) detectCoreDgoMethods() []SemanticEntity {
+	if b.dingoSource == nil || len(b.dingoSource) == 0 {
+		return nil
+	}
+
+	fset := b.dingoFset
+	if fset == nil {
+		fset = token.NewFileSet()
+	}
+
+	tok := tokenizer.NewWithFileSet(b.dingoSource, fset, b.dingoFile)
+	tokens, err := tok.Tokenize()
+	if err != nil {
+		return nil
+	}
+
+	descriptions := map[string]string{
+		"SomeOr":     "```go\nfunc (Option[T]) SomeOr(defaultValue T) T\n```\n\nReturns the contained value, or the supplied default when the option is `None`.",
+		"SomeOrElse": "```go\nfunc (Option[T]) SomeOrElse(fn func() T) T\n```\n\nReturns the contained value, or computes a fallback when the option is `None`.",
+		"MustSome":   "```go\nfunc (Option[T]) MustSome() T\n```\n\nReturns the contained value and panics when the option is `None`.",
+		"IsSome":     "```go\nfunc (Option[T]) IsSome() bool\n```\n\nReports whether the option contains a value.",
+		"IsNone":     "```go\nfunc (Option[T]) IsNone() bool\n```\n\nReports whether the option is empty.",
+		"OkOr":       "```go\nfunc (Result[T, E]) OkOr(defaultValue T) T\n```\n\nReturns the ok value, or the supplied default when the result is `Err`.",
+		"OkOrElse":   "```go\nfunc (Result[T, E]) OkOrElse(fn func(E) T) T\n```\n\nReturns the ok value, or computes a fallback from the error.",
+		"MustOk":     "```go\nfunc (Result[T, E]) MustOk() T\n```\n\nReturns the ok value and panics when the result is `Err`.",
+		"MustErr":    "```go\nfunc (Result[T, E]) MustErr() E\n```\n\nReturns the error value and panics when the result is `Ok`.",
+		"IsOk":       "```go\nfunc (Result[T, E]) IsOk() bool\n```\n\nReports whether the result is `Ok`.",
+		"IsErr":      "```go\nfunc (Result[T, E]) IsErr() bool\n```\n\nReports whether the result is `Err`.",
+	}
+
+	var entities []SemanticEntity
+	for _, t := range tokens {
+		if t.Kind != tokenizer.IDENT {
+			continue
+		}
+		description, ok := descriptions[t.Lit]
+		if !ok {
+			continue
+		}
+		entities = append(entities, SemanticEntity{
+			Line:   t.Line,
+			Col:    t.Column,
+			EndCol: t.Column + len(t.Lit),
+			Kind:   KindCall,
+			Context: &DingoContext{
+				Description: description,
+			},
+		})
+	}
+
+	return entities
+}
+
 func (b *Builder) detectGuardKeywords() []SemanticEntity {
 	if b.dingoSource == nil || len(b.dingoSource) == 0 {
 		return nil

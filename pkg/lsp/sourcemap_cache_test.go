@@ -346,7 +346,7 @@ func TestSourceMapCachePathTranslation(t *testing.T) {
 		t.Fatalf("calculateDmapPath failed: %v", err)
 	}
 
-	// Should be: workspaceRoot/.dmap/examples/subdir/test.dmap
+	// Should preserve the relative directory layout under .dmap.
 	expected := filepath.Join(workspaceRoot, ".dmap", "examples", "subdir", "test.dmap")
 	if dmapPath != expected {
 		t.Errorf("calculateDmapPath: got %s, want %s", dmapPath, expected)

@@ -100,7 +100,7 @@ func NewWithConfig(cfg *config.Config) *Transpiler {
 }
 
 // TranspileFile transpiles a single .dingo file to .go
-// This is the library equivalent of `dingo build file.dingo`
+// This is the library entry point used by dingo-lsp auto-transpile
 func (t *Transpiler) TranspileFile(inputPath string) error {
 	return t.TranspileFileWithOutput(inputPath, "")
 }

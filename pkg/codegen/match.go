@@ -1078,7 +1078,7 @@ func (g *MatchCodeGen) generateExhaustivenessError(result *typechecker.Exhaustiv
 
 	hint := "add missing variants or use a wildcard pattern (_)"
 
-	// Return structured error that halts transpilation during dingo build
+	// Return structured error that halts transpilation during transpilation
 	// This produces a clear error at .dingo file location, not cryptic Go compiler error
 	return ast.CodeGenResult{
 		Error: &ast.CodeGenError{

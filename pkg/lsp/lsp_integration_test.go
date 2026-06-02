@@ -2,10 +2,12 @@ package lsp
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/MadAppGang/dingo/pkg/config"
+	"github.com/MadAppGang/dingo/pkg/transpiler"
 	"time"
 )
 
@@ -44,22 +46,15 @@ func getLSPBinary(t *testing.T, workspaceRoot string) string {
 	return binary
 }
 
-func buildExamples(t *testing.T, workspaceRoot string) {
+func transpileFixture(t *testing.T, fileName string) {
 	t.Helper()
-
-	// Build the examples to generate .go and .dmap files
-	dingoBinary := filepath.Join(workspaceRoot, "bin", "dingo")
-	if _, err := os.Stat(dingoBinary); os.IsNotExist(err) {
-		t.Skipf("dingo binary not found at %s. Run: go build -o bin/dingo ./cmd/dingo", dingoBinary)
+	cfg, err := config.LoadFromDir(filepath.Dir(fileName))
+	if err != nil {
+		t.Fatalf("load fixture config: %v", err)
 	}
-
-	// Build example 101_combined (has 35 mapping entries for meaningful tests)
-	exampleDir := filepath.Join(workspaceRoot, "examples", "101_combined")
-	cmd := exec.Command(dingoBinary, "go", "--no-mascot", "showcase.dingo")
-	cmd.Dir = exampleDir
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Logf("Build output: %s", string(output))
-		// Don't fail - the .go files might already exist
+	tr := transpiler.NewWithConfig(cfg)
+	if err := tr.TranspileFile(fileName); err != nil {
+		t.Fatalf("transpile fixture: %v", err)
 	}
 }
 
@@ -78,11 +73,6 @@ func setupLSPFixture(t *testing.T) lspFixture {
 
 	repoRoot := getWorkspaceRoot(t)
 	lspBinary := getLSPBinary(t, repoRoot)
-	dingoBinary := filepath.Join(repoRoot, "bin", "dingo")
-	if _, err := os.Stat(dingoBinary); os.IsNotExist(err) {
-		t.Skipf("dingo binary not found at %s. Run: go build -o bin/dingo ./cmd/dingo", dingoBinary)
-	}
-
 	workspace := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workspace, "go.mod"), []byte("module example.com/lspfixture\n\ngo 1.23\n"), 0644); err != nil {
 		t.Fatalf("write go.mod: %v", err)
@@ -147,12 +137,7 @@ func main() {
 		t.Fatalf("write fixture source: %v", err)
 	}
 
-	cmd := exec.Command(dingoBinary, "build", "--no-mascot", filePath)
-	cmd.Dir = workspace
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build fixture: %v\n%s", err, output)
-	}
-
+	transpileFixture(t, filePath)
 	dmapPath := filepath.Join(workspace, ".dmap", "main.dmap")
 	if info, err := os.Stat(dmapPath); err != nil {
 		t.Fatalf("expected fixture source map %s: %v", dmapPath, err)
@@ -937,9 +922,7 @@ func TestLSPTransformedSyntaxRegression(t *testing.T) {
 
 	workspaceRoot := getWorkspaceRoot(t)
 	lspBinary := getLSPBinary(t, workspaceRoot)
-	buildExamples(t, workspaceRoot)
-
-	exampleRel := filepath.Join("examples", "101_combined", "showcase.dingo")
+	exampleRel := filepath.Join("tests", "lsp", "hover-fixtures", "101_combined", "showcase.dingo")
 	examplePath := filepath.Join(workspaceRoot, exampleRel)
 	sourceBytes, err := os.ReadFile(examplePath)
 	if err != nil {

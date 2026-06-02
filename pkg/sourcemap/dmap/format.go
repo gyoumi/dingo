@@ -71,4 +71,4 @@ type ColumnMappingEntry struct {
 }
 
 // ErrMigrationRequired indicates a v1/v2 .dmap file that needs regeneration
-var ErrMigrationRequired = errors.New("dmap: v1/v2 format not supported, regenerate with dingo build")
+var ErrMigrationRequired = errors.New("dmap: v1/v2 format not supported, regenerate with dingo-lsp auto-transpile")
